@@ -210,7 +210,10 @@ impl<C: Consent> Channel for HelloChannel<C> {
             return Outcome::Refused(e);
         }
         let shown_at = (self.clock)();
-        if !grant.within(req.kind.max(), &shown_at.to_zoned_datetime(TimeZone::system())) {
+        if !grant.within(
+            req.kind.max(),
+            &shown_at.to_zoned_datetime(TimeZone::system()),
+        ) {
             return Outcome::Refused(format!(
                 "{} is over the maximum for {:?}",
                 grant.describe(shown_at),

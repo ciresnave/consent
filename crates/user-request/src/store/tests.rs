@@ -61,12 +61,7 @@ fn who(role: &str, session: &str) -> Requester {
     }
 }
 
-fn approval(
-    kind: KindId,
-    subject: &str,
-    r: &Requester,
-    expires: Option<Timestamp>,
-) -> Approval {
+fn approval(kind: KindId, subject: &str, r: &Requester, expires: Option<Timestamp>) -> Approval {
     Approval {
         kind,
         subject: subject.into(),
@@ -1722,7 +1717,12 @@ fn an_approval_dated_outside_its_reservation_is_refused() {
         mins(10) - SignedDuration::from_secs(1),
         mins(11) + SignedDuration::from_hours(24 * 30),
     ] {
-        let mut ap = approval(KindId::Secret, "DB", &a, Some(at + SignedDuration::from_mins(30)));
+        let mut ap = approval(
+            KindId::Secret,
+            "DB",
+            &a,
+            Some(at + SignedDuration::from_mins(30)),
+        );
         ap.approved_at = at;
         let err = s
             .resolve_at(&r, &Outcome::Approved(ap), mins(11), &AuditOnly)
@@ -2257,7 +2257,12 @@ fn a_grant_is_not_honoured_before_it_was_approved() {
     assert!(s.find_at(KindId::Secret, "DB", &a, mins(1)).is_some());
     assert!(s.find_at(KindId::Secret, "DB", &a, t0()).is_none());
     assert!(s
-        .find_at(KindId::Secret, "DB", &a, t0() - SignedDuration::from_hours(24 * 30))
+        .find_at(
+            KindId::Secret,
+            "DB",
+            &a,
+            t0() - SignedDuration::from_hours(24 * 30)
+        )
         .is_none());
 }
 
@@ -2385,7 +2390,8 @@ fn a_chrono_era_grants_file_still_loads() {
 
 #[test]
 fn a_chrono_era_audit_line_and_attempt_still_load() {
-    let line = r#"{"prev":"00","at":"2026-10-07T16:00:00.039639900Z","event":"granted","detail":"x"}"#;
+    let line =
+        r#"{"prev":"00","at":"2026-10-07T16:00:00.039639900Z","event":"granted","detail":"x"}"#;
     let l: AuditLine = serde_json::from_str(line).expect("old audit line must load");
     assert_eq!(l.event, "granted");
 }

@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Masking a short value would rewrite ordinary words in command output, and a
@@ -53,10 +54,10 @@ pub struct Secret {
     /// The variable name the child sees, e.g. `DATABASE_URL`.
     pub env_var: String,
     pub access: Access,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Least privilege (e): a write credential should be short-lived. Nothing
     /// enforces rotation; `vault list` flags a secret past this date.
-    pub rotate_by: Option<NaiveDate>,
+    pub rotate_by: Option<Date>,
     /// Roles allowed to request this secret, matched exactly. Empty means
     /// nobody (fail-closed), which is also what a legacy entry reads as.
     #[serde(default)]
@@ -312,14 +313,13 @@ fn remove_if_present(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Utc};
 
     fn secret(value: &str) -> Secret {
         Secret {
             value: value.into(),
             env_var: "DATABASE_URL".into(),
             access: Access::Read,
-            created_at: Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap(),
+            created_at: "2026-10-01T00:00:00Z".parse().unwrap(),
             rotate_by: None,
             lanes: vec![],
         }

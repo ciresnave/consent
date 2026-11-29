@@ -93,15 +93,12 @@ fn check_bound_hash(h: &str) -> Result<(), String> {
 /// Is the end an approval carries the one this request asked for? A relative
 /// length runs from the moment the prompt was shown, which lies between the
 /// reservation and the approval.
-pub(super) fn is_what_was_requested(
-    asked: &Grant,
-    ap: &Approval,
-    reserved_at: Timestamp,
-) -> bool {
+pub(super) fn is_what_was_requested(asked: &Grant, ap: &Approval, reserved_at: Timestamp) -> bool {
     match (asked, ap.expires_at) {
         (Grant::Forever | Grant::OneUse, None) => true,
         (Grant::Until(t), Some(e)) => e == *t,
-        (Grant::For { secs }, Some(e)) => e.checked_sub(jiff::SignedDuration::from_secs(*secs))
+        (Grant::For { secs }, Some(e)) => e
+            .checked_sub(jiff::SignedDuration::from_secs(*secs))
             .ok()
             .is_some_and(|shown| shown >= reserved_at && shown <= ap.approved_at),
         _ => false,
@@ -283,10 +280,10 @@ impl Store {
             );
             return Err(self.void(id, now, "pending-stale", &why));
         }
-        if !p
-            .grant
-            .within(p.request.kind.max(), &now.to_zoned_datetime(TimeZone::system()))
-        {
+        if !p.grant.within(
+            p.request.kind.max(),
+            &now.to_zoned_datetime(TimeZone::system()),
+        ) {
             let why = format!(
                 "pending request {id} is stale: its grant has ended or is no longer within \
                  the maximum; voided"

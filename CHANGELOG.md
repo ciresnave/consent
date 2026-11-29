@@ -3,6 +3,13 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## Unreleased (**BREAKING**: `chrono` replaced by `jiff` in both crates' public API; the gate allocates the number, pre-1.0 a 0.18.0)
+
+- **user-request / with-secret: `chrono` is gone, `jiff` 1.0 replaces it (ROADMAP R1; RUSTSEC-2026-0543 ignore deleted).** `lane-state` 0.36.2 (jiff only) is the last thing that pulled `chrono` in.
+- **Public API (breaking):** `DateTime<Utc>` -> `jiff::Timestamp` (`Approval::{approved_at, expires_at, for_test}`, `Grant::Until`, `end_at`, `describe`, `Store` timestamps); `chrono::Duration` -> `jiff::SignedDuration` (`MaxGrant::For`, `Grant::for_duration`, `DENIAL_COOLDOWN`, `GATE_CLOSED_AFTER_REPAIR`, `RESERVATION_TTL`, with-secret `RunArgs::window`); `Grant::within` and `next_local_midnight` now take `&jiff::ZonedDateTime` (the zone decides midnight).
+- **Stored formats: NOT changed.** `grants.json`, `attempts.json`, `audit.jsonl`, the vault and with-secret's audit log write the same RFC 3339 UTC `...Z` strings as before; fixtures in `store/tests.rs` and `vault.rs` written in the chrono-era shape (fractional nanoseconds, no fraction, `rotate_by` plain date) load under the new code and were green on the chrono build first. Two text-only differences: the `granted`/`repaired` audit detail now prints `...Z` where chrono printed `+00:00`, and the quarantine file-name stamp is unchanged. `vault set --rotate-by` now takes strict `YYYY-MM-DD` (chrono also accepted `2026-1-5`).
+- **Tests:** the DST-gap tests (Beirut 2026-03-29, Santiago 2026-09-06) use jiff's real zone database instead of the hand-made `GapZone`.
+
 ## 0.17.2 (CI only: SUP-016 licence gate beside spdx_gate.py, ROADMAP R1 wording; consent#23; 2026-11-26; allocated by pm-assist)
 
 - CI and docs only; no code change; not breaking.

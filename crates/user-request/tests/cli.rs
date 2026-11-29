@@ -62,7 +62,9 @@ fn seed(dir: &Path) -> (String, String) {
         None,
     ));
     // a Secret may not outlive local midnight
-    let soon = (now + SignedDuration::from_mins(5)).min(next_local_midnight(&now.to_zoned_datetime(jiff::tz::TimeZone::system())));
+    let soon = (now + SignedDuration::from_mins(5)).min(next_local_midnight(
+        &now.to_zoned_datetime(jiff::tz::TimeZone::system()),
+    ));
     let timed = grant(mk(KindId::Secret, "db", Some(soon)));
     (forever, timed)
 }

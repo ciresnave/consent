@@ -12,7 +12,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{DateTime, Local, Utc};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use user_request::channel::{Channel, Outcome};
 use user_request::request::{next_local_midnight, Grant, KindId, Request};
 use user_request::store::{Alert, Protector, Store, RESERVATION_TTL};
@@ -29,14 +30,14 @@ pub const DEFAULT_WAIT: Duration = Duration::from_secs(540);
 /// The longest wait: a minute inside the store's reservation, so an answer
 /// given in time can always be recorded.
 pub const MAX_WAIT: Duration = Duration::from_secs(14 * 60);
-const _: () = assert!(MAX_WAIT.as_secs() < RESERVATION_TTL.num_seconds() as u64);
+const _: () = assert!(MAX_WAIT.as_secs() < RESERVATION_TTL.as_secs() as u64);
 
 pub struct RunArgs {
     pub secret: String,
     pub reason: String,
     pub argv: Vec<String>,
     pub wait: Duration,
-    pub window: Option<chrono::Duration>,
+    pub window: Option<SignedDuration>,
 }
 
 pub fn parse_run(args: &[String]) -> Result<RunArgs, String> {
@@ -64,7 +65,7 @@ pub fn parse_run(args: &[String]) -> Result<RunArgs, String> {
                     return Err(format!(
                         "--wait-secs: at most {} (a prompt's reservation lasts {} minutes)",
                         MAX_WAIT.as_secs(),
-                        RESERVATION_TTL.num_minutes()
+                        RESERVATION_TTL.as_mins()
                     ));
                 }
                 wait = Duration::from_secs(secs)
@@ -74,8 +75,9 @@ pub fn parse_run(args: &[String]) -> Result<RunArgs, String> {
                 // a window that is not positive, or too long to represent,
                 // is refused (it used to panic)
                 window = Some(
-                    chrono::Duration::try_minutes(mins)
-                        .filter(|d| *d > chrono::Duration::zero())
+                    mins.checked_mul(60)
+                        .map(SignedDuration::from_secs)
+                        .filter(|d| *d > SignedDuration::ZERO)
                         .ok_or("--window-mins: must be a positive number of minutes")?,
                 )
             }
@@ -105,7 +107,11 @@ pub fn parse_run(args: &[String]) -> Result<RunArgs, String> {
 /// long (board 134), else until the next local midnight - the same midnight
 /// the prompt's "longer than today" check uses. A secret is never granted
 /// forever (`KindId::Secret.max()`).
-pub fn grant_for(window: Option<chrono::Duration>, now: DateTime<Local>) -> Grant {
+fn now_local() -> ZonedDateTime {
+    Timestamp::now().to_zoned_datetime(TimeZone::system())
+}
+
+pub fn grant_for(window: Option<SignedDuration>, now: &ZonedDateTime) -> Grant {
     match window {
         Some(w) => Grant::for_duration(w),
         None => Grant::Until(next_local_midnight(now)),
@@ -133,13 +139,13 @@ pub struct Released {
     pub secret: Secret,
     /// The store's id for the grant (`user-request revoke <id>`).
     pub grant_id: String,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     pub newly_granted: bool,
 }
 
 fn event(kind: &str, a: &RunArgs, who: &Requester) -> Event {
     Event {
-        at: Utc::now(),
+        at: Timestamp::now(),
         event: kind.into(),
         secret: a.secret.clone(),
         role: who.role.clone(),
@@ -183,12 +189,12 @@ pub fn authorize(
     }
     // a grant over the kind's maximum, or that cannot be represented, never
     // reaches the store or the person
-    let grant = grant_for(a.window, Local::now());
-    if !grant.within(KindId::Secret.max(), Local::now()) {
+    let grant = grant_for(a.window, &now_local());
+    if !grant.within(KindId::Secret.max(), &now_local()) {
         log.push(event("refused", a, who));
         return Err(not_released(&format!(
             "{} is over the maximum for a secret",
-            grant.describe(Utc::now())
+            grant.describe(Timestamp::now())
         )));
     }
     let reservation = {
@@ -343,7 +349,7 @@ mod tests {
                 value: VALUE.into(),
                 env_var: "DATABASE_URL".into(),
                 access: Access::Read,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 rotate_by: None,
                 lanes: vec!["humboldt".into()],
             },
@@ -458,7 +464,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(ok.argv, vec!["psql", "-f", "x"]);
-        assert_eq!(ok.window, Some(chrono::Duration::minutes(30)));
+        assert_eq!(ok.window, Some(SignedDuration::from_mins(30)));
     }
 
     /// Board 134: a window that is not positive or cannot be represented is
@@ -504,22 +510,24 @@ mod tests {
         assert!(w("3600").is_err());
         assert_eq!(w("840").unwrap().wait, MAX_WAIT);
         assert!(p("9223372036854775807").is_err());
-        assert_eq!(p("2880").unwrap().window, Some(chrono::Duration::days(2)));
+        assert_eq!(
+            p("2880").unwrap().window,
+            Some(SignedDuration::from_hours(24 * 2))
+        );
     }
 
     /// The default grant ends at the next local midnight, the same one the
     /// prompt's "longer than today" check uses; a window is kept as asked.
     #[test]
     fn the_grant_asked_for() {
-        use chrono::TimeZone;
-        let at = Local
-            .with_ymd_and_hms(2026, 10, 1, 9, 0, 0)
-            .single()
+        let at = jiff::civil::date(2026, 10, 1)
+            .at(9, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::system())
             .unwrap();
-        assert_eq!(grant_for(None, at), Grant::Until(next_local_midnight(at)));
+        assert_eq!(grant_for(None, &at), Grant::Until(next_local_midnight(&at)));
         assert_eq!(
-            grant_for(Some(chrono::Duration::days(30)), at),
-            Grant::for_duration(chrono::Duration::days(30))
+            grant_for(Some(SignedDuration::from_hours(24 * 30)), &at),
+            Grant::for_duration(SignedDuration::from_hours(24 * 30))
         );
     }
 
@@ -579,7 +587,7 @@ mod tests {
         let d = store_dir();
         let ch = hello(ConsentOutcome::Approved);
         let mut a = args(&["psql"]);
-        a.window = Some(chrono::Duration::hours(30));
+        a.window = Some(SignedDuration::from_hours(30));
         let r = run(&d, &ch, &a, &mut vec![]).unwrap();
         let stored = open(&d)
             .find(KindId::Secret, "TJ_DB", &who())
@@ -590,8 +598,8 @@ mod tests {
         assert_eq!(r.expires_at, Some(stored));
         let prompt = &asked(&ch)[0];
         let shown = stored
-            .with_timezone(&Local)
-            .format("%Y-%m-%d %H:%M:%S")
+            .to_zoned_datetime(TimeZone::system())
+            .strftime("%Y-%m-%d %H:%M:%S")
             .to_string();
         assert!(prompt.contains(&shown), "{prompt}");
         assert!(prompt.contains("LONGER THAN TODAY"), "{prompt}");
@@ -734,7 +742,7 @@ mod tests {
         let d = store_dir();
         let ch = hello(ConsentOutcome::Approved);
         let mut a = args(&["psql"]);
-        a.window = Some(chrono::Duration::MAX);
+        a.window = Some(SignedDuration::MAX);
         let err = run(&d, &ch, &a, &mut vec![]).unwrap_err();
         assert!(!err.contains(VALUE), "{err}");
         assert!(asked(&ch).is_empty());

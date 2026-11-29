@@ -335,7 +335,9 @@ impl Grant {
         };
         // board 134: an end past today is never approved by habit
         match self.end_at(now) {
-            Ok(Some(end)) if end > next_local_midnight(&now.to_zoned_datetime(TimeZone::system())) => {
+            Ok(Some(end))
+                if end > next_local_midnight(&now.to_zoned_datetime(TimeZone::system())) =>
+            {
                 format!("*** LONGER THAN TODAY: {text} ***")
             }
             _ => text,
@@ -360,7 +362,11 @@ pub fn next_local_midnight(now: &ZonedDateTime) -> Timestamp {
         .ok()
         .and_then(|d| d.to_zoned_datetime(now.time_zone().clone()).ok())
         .map(|z| z.timestamp())
-        .or_else(|| now.timestamp().checked_add(SignedDuration::from_hours(1)).ok())
+        .or_else(|| {
+            now.timestamp()
+                .checked_add(SignedDuration::from_hours(1))
+                .ok()
+        })
         .unwrap_or(now.timestamp())
 }
 
@@ -454,7 +460,11 @@ mod tests {
     use jiff::civil::date;
 
     fn utc(y: i16, mo: i8, d: i8, h: i8, mi: i8) -> Timestamp {
-        date(y, mo, d).at(h, mi, 0, 0).in_tz("UTC").unwrap().timestamp()
+        date(y, mo, d)
+            .at(h, mi, 0, 0)
+            .in_tz("UTC")
+            .unwrap()
+            .timestamp()
     }
 
     fn hours(n: i64) -> SignedDuration {
@@ -475,10 +485,7 @@ mod tests {
 
     #[test]
     fn next_local_midnight_is_in_the_given_time_zone() {
-        assert_eq!(
-            next_local_midnight(&at(18, 0)),
-            utc(2026, 10, 8, 7, 0)
-        );
+        assert_eq!(next_local_midnight(&at(18, 0)), utc(2026, 10, 8, 7, 0));
     }
 
     /// Review C1: midnight does not exist in Beirut on 2026-03-29 (clocks go
@@ -493,7 +500,10 @@ mod tests {
             .unwrap();
         assert_eq!(next_local_midnight(&now), utc(2026, 3, 28, 22, 0));
         // control: the gap is real, 00:00 on the 29th does not exist locally
-        let wall = date(2026, 3, 29).at(0, 30, 0, 0).in_tz("Asia/Beirut").unwrap();
+        let wall = date(2026, 3, 29)
+            .at(0, 30, 0, 0)
+            .in_tz("Asia/Beirut")
+            .unwrap();
         assert_eq!(wall.hour(), 1, "a nonexistent 00:30 reads as 01:30");
         // and a midnight maximum cannot outlive it
         let max = MaxGrant::UntilLocalMidnight;
@@ -617,10 +627,7 @@ mod tests {
                 g.describe(now)
             );
         }
-        for g in [
-            Grant::for_duration(hours(1)),
-            Grant::Until(now + hours(2)),
-        ] {
+        for g in [Grant::for_duration(hours(1)), Grant::Until(now + hours(2))] {
             assert!(
                 !g.describe(now).contains("LONGER THAN TODAY"),
                 "{}",

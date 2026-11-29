@@ -7,7 +7,9 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
-use chrono::{Local, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use lane_state::facts::{SysinfoFacts, SystemFacts};
 use user_request::channel::HelloChannel;
 use user_request::locate;
@@ -225,14 +227,16 @@ fn vault_cmd(args: &[String]) -> Result<u8, String> {
     let store = store()?;
     match args.first().map(String::as_str) {
         Some("list") => {
-            let today = Local::now().date_naive();
+            let today = Timestamp::now()
+                .to_zoned_datetime(TimeZone::system())
+                .date();
             for (name, s) in &store.load()?.secrets {
                 let overdue = s.rotate_by.is_some_and(|d| d < today);
                 println!(
                     "{name}  env={}  access={:?}  created={}  rotate_by={}  lanes={}{}",
                     s.env_var,
                     s.access,
-                    s.created_at.format("%Y-%m-%d"),
+                    s.created_at.strftime("%Y-%m-%d"),
                     s.rotate_by.map(|d| d.to_string()).unwrap_or("-".into()),
                     if s.lanes.is_empty() {
                         "none".to_string()
@@ -266,10 +270,7 @@ fn vault_cmd(args: &[String]) -> Result<u8, String> {
                 _ => return Err("--access read|write is required".into()),
             };
             let rotate_by = opt("--rotate-by")
-                .map(|d| {
-                    NaiveDate::parse_from_str(&d, "%Y-%m-%d")
-                        .map_err(|e| format!("--rotate-by: {e}"))
-                })
+                .map(|d| d.parse::<Date>().map_err(|e| format!("--rotate-by: {e}")))
                 .transpose()?;
             // fail before the person types the secret or answers Hello; the
             // list actually stored is re-derived below from the vault as it is
@@ -285,7 +286,7 @@ fn vault_cmd(args: &[String]) -> Result<u8, String> {
                     value,
                     env_var,
                     access,
-                    created_at: Utc::now(),
+                    created_at: Timestamp::now(),
                     rotate_by,
                     lanes,
                 },

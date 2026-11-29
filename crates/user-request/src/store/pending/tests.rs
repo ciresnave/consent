@@ -686,7 +686,7 @@ fn a_restore_request_that_asks_for_a_duration_is_refused() {
     let r = restore("agentlife", PLAN);
     for g in [
         hour(),
-        Grant::Until(t0() + SignedDuration::from_hours(24 * 1)),
+        Grant::Until(t0() + SignedDuration::from_hours(24)),
         Grant::Forever,
         Grant::For { secs: 1 },
     ] {

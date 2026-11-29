@@ -255,8 +255,8 @@ fn revoke_ends_secrets_grants_in_the_store_and_nothing_else() {
             kind,
             subject,
             who.clone(),
-            chrono::Utc::now(),
-            Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+            jiff::Timestamp::now(),
+            Some(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1)),
         );
         s.resolve(&r, &Outcome::Approved(ap), &AuditOnly)
             .unwrap()
@@ -393,7 +393,7 @@ fn an_unknown_tool_name_is_allowed() {
 /// and rules only. The control: a token-shaped entry stays out of the report.
 #[test]
 fn vault_check_names_a_non_secret_value_and_never_prints_a_value() {
-    use chrono::Utc;
+    use jiff::Timestamp;
     use with_secret::mask::masks_json;
     use with_secret::platform::SelectedProtector;
     use with_secret::vault::{Access, Secret, Vault, VaultStore};
@@ -408,7 +408,7 @@ fn vault_check_names_a_non_secret_value_and_never_prints_a_value() {
                 value: val.into(),
                 env_var: "X".into(),
                 access: Access::Read,
-                created_at: Utc::now(),
+                created_at: Timestamp::now(),
                 rotate_by: None,
                 lanes: vec![],
             },

@@ -45,9 +45,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use hmac::{Hmac, KeyInit, Mac};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -637,7 +637,7 @@ impl Store {
             ended: self
                 .ended
                 .iter()
-                .filter(|(_, at)| **at > now - SignedDuration::from_hours(24 * 1))
+                .filter(|(_, at)| **at > now - SignedDuration::from_hours(24))
                 .map(|(id, at)| (id.clone(), *at))
                 .collect(),
             pending: self.pending.clone(),
@@ -645,7 +645,7 @@ impl Store {
         let attempts: Vec<&Attempt> = self
             .attempts
             .iter()
-            .filter(|a| a.at > now - SignedDuration::from_hours(24 * 1))
+            .filter(|a| a.at > now - SignedDuration::from_hours(24))
             .collect();
         let gbytes = signed_file(
             &self.key,
