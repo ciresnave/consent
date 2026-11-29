@@ -332,6 +332,16 @@ mod tests {
         assert!(s.lanes.is_empty());
     }
 
+    /// R1 (chrono -> jiff): a vault entry the chrono-era build wrote (nanosecond
+    /// fraction, `Z`, a plain date for `rotate_by`) must still load.
+    #[test]
+    fn a_chrono_era_entry_with_fraction_and_rotate_by_loads() {
+        let old = r#"{"value":"v","env_var":"E","access":"write","created_at":"2026-10-01T08:30:00.123456789Z","rotate_by":"2026-12-01","lanes":["pm"]}"#;
+        let s: Secret = serde_json::from_str(old).unwrap();
+        assert_eq!(s.lanes, vec!["pm"]);
+        assert!(s.rotate_by.is_some());
+    }
+
     #[test]
     fn lanes_parse_and_dedupe() {
         assert_eq!(parse_lanes("none").unwrap(), Vec::<String>::new());
