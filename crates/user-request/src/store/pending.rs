@@ -38,7 +38,7 @@ const MAX_TEXT_CHARS: usize = 1024;
 pub struct PendingRequest {
     /// 128 random bits, hex.
     pub id: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub request: Request,
     /// What was asked for, as the requester stated it.
     pub grant: Grant,
@@ -63,7 +63,7 @@ pub struct Asking {
 fn seal_of(
     key: &[u8],
     id: &str,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     request: &Request,
     grant: &Grant,
     bound_hash: &str,
@@ -93,16 +93,13 @@ fn check_bound_hash(h: &str) -> Result<(), String> {
 /// Is the end an approval carries the one this request asked for? A relative
 /// length runs from the moment the prompt was shown, which lies between the
 /// reservation and the approval.
-pub(super) fn is_what_was_requested(
-    asked: &Grant,
-    ap: &Approval,
-    reserved_at: DateTime<Utc>,
-) -> bool {
+pub(super) fn is_what_was_requested(asked: &Grant, ap: &Approval, reserved_at: Timestamp) -> bool {
     match (asked, ap.expires_at) {
         (Grant::Forever | Grant::OneUse, None) => true,
         (Grant::Until(t), Some(e)) => e == *t,
-        (Grant::For { secs }, Some(e)) => Duration::try_seconds(*secs)
-            .and_then(|d| e.checked_sub_signed(d))
+        (Grant::For { secs }, Some(e)) => e
+            .checked_sub(jiff::SignedDuration::from_secs(*secs))
+            .ok()
             .is_some_and(|shown| shown >= reserved_at && shown <= ap.approved_at),
         _ => false,
     }
@@ -125,7 +122,7 @@ impl Store {
         grant: &Grant,
         bound_hash: &str,
     ) -> Result<String, String> {
-        self.submit_at(req, grant, bound_hash, Utc::now())
+        self.submit_at(req, grant, bound_hash, Timestamp::now())
     }
 
     pub(crate) fn submit_at(
@@ -133,7 +130,7 @@ impl Store {
         req: &Request,
         grant: &Grant,
         bound_hash: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<String, String> {
         self.writable()?;
         self.trustworthy()?;
@@ -172,7 +169,7 @@ impl Store {
                 return Err(format!("the {what} is longer than {max} characters"));
             }
         }
-        if !grant.within(req.kind.max(), now.with_timezone(&Local)) {
+        if !grant.within(req.kind.max(), &now.to_zoned_datetime(TimeZone::system())) {
             return Err(format!(
                 "{} is over the maximum for {:?}: refused, never clamped",
                 grant.describe(now),
@@ -244,14 +241,14 @@ impl Store {
         bound_hash: &str,
         alert: &dyn Alert,
     ) -> Result<Asking, String> {
-        self.begin_answer_at(id, bound_hash, Utc::now(), alert)
+        self.begin_answer_at(id, bound_hash, Timestamp::now(), alert)
     }
 
     pub(crate) fn begin_answer_at(
         &mut self,
         id: &str,
         bound_hash: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         alert: &dyn Alert,
     ) -> Result<Asking, String> {
         self.writable()?;
@@ -283,10 +280,10 @@ impl Store {
             );
             return Err(self.void(id, now, "pending-stale", &why));
         }
-        if !p
-            .grant
-            .within(p.request.kind.max(), now.with_timezone(&Local))
-        {
+        if !p.grant.within(
+            p.request.kind.max(),
+            &now.to_zoned_datetime(TimeZone::system()),
+        ) {
             let why = format!(
                 "pending request {id} is stale: its grant has ended or is no longer within \
                  the maximum; voided"
@@ -322,10 +319,10 @@ impl Store {
     /// The requester gives up on a pending request; a prompt for it that is
     /// already up can no longer be approved. `false` when there is none.
     pub fn withdraw(&mut self, id: &str) -> Result<bool, String> {
-        self.withdraw_at(id, Utc::now())
+        self.withdraw_at(id, Timestamp::now())
     }
 
-    pub(crate) fn withdraw_at(&mut self, id: &str, now: DateTime<Utc>) -> Result<bool, String> {
+    pub(crate) fn withdraw_at(&mut self, id: &str, now: Timestamp) -> Result<bool, String> {
         self.writable()?;
         self.key_known()?;
         if !self.pending.iter().any(|p| p.id == id) {
@@ -347,7 +344,7 @@ impl Store {
 
     /// Removes request `id`, audits `event` and saves; the message to hand
     /// back, with a note when the record could not be written.
-    fn void(&mut self, id: &str, now: DateTime<Utc>, event: &str, why: &str) -> String {
+    fn void(&mut self, id: &str, now: Timestamp, event: &str, why: &str) -> String {
         let recorded = self.audit(now, event, &format!("pending={id}"));
         self.pending.retain(|p| p.id != id);
         match recorded.and_then(|()| self.save(now)) {

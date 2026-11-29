@@ -5,12 +5,12 @@
 use std::io::Write;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Event {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub event: String, // granted | used | denied | timed-out | unavailable | refused | not-allowed | allow-changed | allow-refused
     pub secret: String,
     pub role: String,

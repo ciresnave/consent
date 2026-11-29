@@ -2,7 +2,7 @@
 //! A vault value that is really a non-secret (an account id typed into the
 //! token's entry, 2026-10-23) must be flagged by NAME and RULE, never by value.
 
-use chrono::Utc;
+use jiff::Timestamp;
 use with_secret::suspect::{audit_value, audit_vault, is_non_secret_env_name};
 use with_secret::vault::{Access, Secret, Vault};
 
@@ -21,7 +21,7 @@ fn secret(value: &str) -> Secret {
         value: value.into(),
         env_var: "X".into(),
         access: Access::Read,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         rotate_by: None,
         lanes: vec![],
     }

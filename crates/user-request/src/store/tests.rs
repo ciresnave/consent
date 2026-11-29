@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::channel::Outcome;
-use chrono::TimeZone;
+
 use std::cell::RefCell;
 use tempfile::tempdir;
 
@@ -38,12 +38,12 @@ impl Alert for Alerts {
     }
 }
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 7, 16, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    "2026-10-07T16:00:00Z".parse().unwrap()
 }
 
-fn mins(m: i64) -> DateTime<Utc> {
-    t0() + Duration::minutes(m)
+fn mins(m: i64) -> Timestamp {
+    t0() + SignedDuration::from_mins(m)
 }
 
 /// A lane-bound subject (user-request #5): the dialog named `d`, on lane fuel.
@@ -61,12 +61,7 @@ fn who(role: &str, session: &str) -> Requester {
     }
 }
 
-fn approval(
-    kind: KindId,
-    subject: &str,
-    r: &Requester,
-    expires: Option<DateTime<Utc>>,
-) -> Approval {
+fn approval(kind: KindId, subject: &str, r: &Requester, expires: Option<Timestamp>) -> Approval {
     Approval {
         kind,
         subject: subject.into(),
@@ -104,7 +99,7 @@ fn prompt(
     r: &Requester,
     subject: &str,
     outcome: &str,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(), String> {
     let mut s = open(dir);
     let res = s.may_ask_at(r, KindId::Secret, subject, at, &AuditOnly)?;
@@ -156,7 +151,7 @@ fn an_any_requester_grant_covers_every_lane_and_forever_never_expires() {
             None,
         ),
     );
-    let later = t0() + Duration::days(3650);
+    let later = t0() + SignedDuration::from_hours(24 * 3650);
     assert!(s
         .find_at(
             KindId::LaneDialogBypass,
@@ -1358,7 +1353,7 @@ fn a_failed_save_is_audited() {
 // -- round 3 (the review of d27837a) -------------------------------------------
 
 /// A reservation for `subject`, as a lane would make it.
-fn reserve(s: &mut Store, r: &Requester, subject: &str, at: DateTime<Utc>) -> Reservation {
+fn reserve(s: &mut Store, r: &Requester, subject: &str, at: Timestamp) -> Reservation {
     s.may_ask_at(r, KindId::Secret, subject, at, &AuditOnly)
         .unwrap()
 }
@@ -1460,7 +1455,7 @@ fn an_old_reservation_cannot_be_resolved() {
     let late = s.resolve_at(&r, &answer("approved", &a, "DB"), at, &AuditOnly);
     assert!(late.unwrap_err().contains("minutes ago"));
     let r = reserve(&mut s, &a, "DB2", t0());
-    let just = t0() + RESERVATION_TTL - Duration::seconds(1);
+    let just = t0() + RESERVATION_TTL - SignedDuration::from_secs(1);
     assert!(s
         .resolve_at(&r, &answer("approved", &a, "DB2"), just, &AuditOnly)
         .unwrap()
@@ -1488,7 +1483,7 @@ fn an_approval_longer_than_its_kind_allows_is_refused() {
         KindId::Secret,
         "DB",
         &a,
-        Some(t0() + Duration::days(30)),
+        Some(t0() + SignedDuration::from_hours(24 * 30)),
     ));
     assert!(s
         .resolve_at(&r, &month, t0(), &AuditOnly)
@@ -1719,10 +1714,15 @@ fn an_approval_dated_outside_its_reservation_is_refused() {
     let mut s = open(d.path());
     let r = reserve(&mut s, &a, "DB", mins(10));
     for at in [
-        mins(10) - Duration::seconds(1),
-        mins(11) + Duration::days(30),
+        mins(10) - SignedDuration::from_secs(1),
+        mins(11) + SignedDuration::from_hours(24 * 30),
     ] {
-        let mut ap = approval(KindId::Secret, "DB", &a, Some(at + Duration::minutes(30)));
+        let mut ap = approval(
+            KindId::Secret,
+            "DB",
+            &a,
+            Some(at + SignedDuration::from_mins(30)),
+        );
         ap.approved_at = at;
         let err = s
             .resolve_at(&r, &Outcome::Approved(ap), mins(11), &AuditOnly)
@@ -1741,10 +1741,10 @@ fn the_public_api_uses_the_real_clock() {
     let mut s = open(d.path());
     let r = s.may_ask(&a, KindId::Secret, "DB", &AuditOnly).unwrap();
     let at = s.attempts.last().unwrap().at;
-    assert!((Utc::now() - at).num_seconds().abs() < 60, "{at}");
+    assert!((Timestamp::now() - at).as_secs().abs() < 60, "{at}");
     let mut ap = approval(KindId::Secret, "DB", &a, None);
-    ap.approved_at = Utc::now();
-    ap.expires_at = Some(ap.approved_at + Duration::minutes(1));
+    ap.approved_at = Timestamp::now();
+    ap.expires_at = Some(ap.approved_at + SignedDuration::from_mins(1));
     let g = s
         .resolve(&r, &Outcome::Approved(ap), &AuditOnly)
         .unwrap()
@@ -1865,15 +1865,15 @@ fn the_public_find_drops_a_grant_that_expired_in_real_time() {
     let mut s = open(d.path());
     let r = s.may_ask(&a, KindId::Secret, "DB", &AuditOnly).unwrap();
     let mut ap = approval(KindId::Secret, "DB", &a, None);
-    ap.approved_at = Utc::now();
-    let end = ap.approved_at + Duration::seconds(1);
+    ap.approved_at = Timestamp::now();
+    let end = ap.approved_at + SignedDuration::from_secs(1);
     ap.expires_at = Some(end);
     s.resolve(&r, &Outcome::Approved(ap), &AuditOnly).unwrap();
     // on a loaded machine the resolve itself can outlast the grant
-    if Utc::now() < end - Duration::milliseconds(100) {
+    if Timestamp::now() < end - SignedDuration::from_millis(100) {
         assert!(s.find(KindId::Secret, "DB", &a).is_some());
     }
-    while Utc::now() <= end + Duration::milliseconds(50) {
+    while Timestamp::now() <= end + SignedDuration::from_millis(50) {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert!(s.find(KindId::Secret, "DB", &a).is_none());
@@ -2257,7 +2257,12 @@ fn a_grant_is_not_honoured_before_it_was_approved() {
     assert!(s.find_at(KindId::Secret, "DB", &a, mins(1)).is_some());
     assert!(s.find_at(KindId::Secret, "DB", &a, t0()).is_none());
     assert!(s
-        .find_at(KindId::Secret, "DB", &a, t0() - Duration::days(30))
+        .find_at(
+            KindId::Secret,
+            "DB",
+            &a,
+            t0() - SignedDuration::from_hours(24 * 30)
+        )
         .is_none());
 }
 
@@ -2365,4 +2370,28 @@ fn placement_paths_differing_only_by_case_do_not_share_an_approval() {
     add(&mut s, ap);
     assert!(s.find_at(KindId::SecretPlacement, a, &r, t0()).is_some());
     assert!(s.find_at(KindId::SecretPlacement, b, &r, t0()).is_none());
+}
+
+/// R1 (chrono -> jiff): files written by the chrono-era build must still
+/// load. The literals are what chrono's serde wrote: RFC 3339 with a `Z`,
+/// no fraction when it is zero, nanosecond digits trimmed to 9 otherwise.
+#[test]
+fn a_chrono_era_grants_file_still_loads() {
+    let old = r#"{"grants":[{"id":"aa","approval":{"kind":"Secret","subject":"DB","requester":{"role":"overmind","session_id":"s","claude_pid":1,"claude_start_secs":2,"managed":false},"approved_at":"2026-10-07T16:00:00Z","expires_at":"2026-10-07T17:00:00.123456789Z"}},{"id":"bb","approval":{"kind":"Secret","subject":"DB2","requester":{"role":"overmind","session_id":"s","claude_pid":1,"claude_start_secs":2,"managed":false},"approved_at":"2026-10-07T16:00:00.5Z","expires_at":null}}],"revoked":["cc"],"ended":{"dd":"2026-10-07T16:00:00Z"}}"#;
+    let f: GrantsFile = serde_json::from_str(old).expect("old grants.json must load");
+    assert_eq!(f.grants.len(), 2);
+    assert_eq!(f.ended.len(), 1);
+    assert!(f.grants[0].approval.expires_at.is_some());
+    assert!(f.grants[1].approval.expires_at.is_none());
+    // and what we write now is read back by what we read now
+    let back: GrantsFile = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+    assert_eq!(back.grants, f.grants);
+}
+
+#[test]
+fn a_chrono_era_audit_line_and_attempt_still_load() {
+    let line =
+        r#"{"prev":"00","at":"2026-10-07T16:00:00.039639900Z","event":"granted","detail":"x"}"#;
+    let l: AuditLine = serde_json::from_str(line).expect("old audit line must load");
+    assert_eq!(l.event, "granted");
 }

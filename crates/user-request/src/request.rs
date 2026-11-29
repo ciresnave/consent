@@ -6,7 +6,8 @@
 //! define a kind with a larger maximum. The kinds that can be granted
 //! FOREVER are listed in the crate README; a test keeps the two in step.
 
-use chrono::{DateTime, Duration, Local, TimeZone, Utc};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 
 /// Who is asking. ⚠️ The caller takes it from the OS process table and
@@ -29,7 +30,7 @@ pub enum MaxGrant {
     /// secrets: "an approval now isn't still valid tomorrow").
     UntilLocalMidnight,
     /// No longer than this from the moment it is shown.
-    For(Duration),
+    For(SignedDuration),
     /// Any stated end, however far, but never forever.
     Finite,
     /// Anything, including forever.
@@ -250,7 +251,7 @@ pub enum Grant {
     /// For this long (seconds) from the moment it is shown.
     For { secs: i64 },
     /// Until this moment.
-    Until(DateTime<Utc>),
+    Until(Timestamp),
     /// Until revoked.
     Forever,
     /// Once: spent when the approved action runs. Not a length.
@@ -263,10 +264,8 @@ pub struct Unrepresentable;
 
 impl Grant {
     /// Whole seconds; a sub-second remainder is dropped.
-    pub fn for_duration(d: Duration) -> Self {
-        Grant::For {
-            secs: d.num_seconds(),
-        }
+    pub fn for_duration(d: SignedDuration) -> Self {
+        Grant::For { secs: d.as_secs() }
     }
 
     /// When it ends if shown at `now`: `Ok(None)` for NO END, which is both
@@ -274,12 +273,12 @@ impl Grant {
     /// them apart by the variant, or by `KindId::max()`, never by `None`
     /// alone. Checked: a
     /// `For` too large to add is `Err`, never a panic.
-    pub fn end_at(&self, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, Unrepresentable> {
+    pub fn end_at(&self, now: Timestamp) -> Result<Option<Timestamp>, Unrepresentable> {
         match self {
-            Grant::For { secs } => Duration::try_seconds(*secs)
-                .and_then(|d| now.checked_add_signed(d))
+            Grant::For { secs } => now
+                .checked_add(SignedDuration::from_secs(*secs))
                 .map(Some)
-                .ok_or(Unrepresentable),
+                .map_err(|_| Unrepresentable),
             Grant::Until(t) => Ok(Some(*t)),
             Grant::Forever | Grant::OneUse => Ok(None),
         }
@@ -288,14 +287,14 @@ impl Grant {
     /// Is it within `max`, shown at `now` (`now`'s time zone decides
     /// midnight)? A grant that ends before it starts, or whose end cannot
     /// be represented, is never within.
-    pub fn within<Tz: TimeZone>(&self, max: MaxGrant, now: DateTime<Tz>) -> bool {
+    pub fn within(&self, max: MaxGrant, now: &ZonedDateTime) -> bool {
         // One use has no end to compare: it fits a one-use kind and nothing
         // else, and a one-use kind takes nothing but one use (a length, a date
         // or forever is refused, never clamped).
         if matches!(self, Grant::OneUse) || max == MaxGrant::OneUse {
             return matches!(self, Grant::OneUse) && max == MaxGrant::OneUse;
         }
-        let utc = now.with_timezone(&Utc);
+        let utc = now.timestamp();
         let Ok(end) = self.end_at(utc) else {
             return false;
         };
@@ -308,7 +307,7 @@ impl Grant {
             (MaxGrant::OneUse, _) => false,
             (MaxGrant::Finite, end) => end.is_some(),
             (_, None) => false,
-            (MaxGrant::For(d), Some(e)) => utc.checked_add_signed(d).is_some_and(|m| e <= m),
+            (MaxGrant::For(d), Some(e)) => utc.checked_add(d).is_ok_and(|m| e <= m),
             (MaxGrant::UntilLocalMidnight, Some(e)) => e <= next_local_midnight(now),
         }
     }
@@ -316,13 +315,13 @@ impl Grant {
     /// One line for the person, never clipped, naming the absolute end.
     /// FOREVER is loud on purpose (PM condition: Forever grants are shown in
     /// a distinct, loud form).
-    pub fn describe(&self, now: DateTime<Utc>) -> String {
+    pub fn describe(&self, now: Timestamp) -> String {
         if matches!(self, Grant::OneUse) {
             return "one use".to_string();
         }
-        let local = |t: DateTime<Utc>| {
-            t.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M:%S %Z")
+        let local = |t: Timestamp| {
+            t.to_zoned_datetime(TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M:%S %Z")
                 .to_string()
         };
         let text = match (self, self.end_at(now)) {
@@ -336,7 +335,9 @@ impl Grant {
         };
         // board 134: an end past today is never approved by habit
         match self.end_at(now) {
-            Ok(Some(end)) if end > next_local_midnight(now.with_timezone(&Local)) => {
+            Ok(Some(end))
+                if end > next_local_midnight(&now.to_zoned_datetime(TimeZone::system())) =>
+            {
                 format!("*** LONGER THAN TODAY: {text} ***")
             }
             _ => text,
@@ -351,21 +352,22 @@ impl Grant {
 /// within three hours; failing that, `now + 1h` - SHORT, never long, the
 /// same direction as with-secret's `approval::expiry` (review of #1: an
 /// earlier fallback read local midnight as UTC and could run 3h late).
-pub fn next_local_midnight<Tz: TimeZone>(now: DateTime<Tz>) -> DateTime<Utc> {
-    let tz = now.timezone();
-    let midnight = now
-        .date_naive()
-        .succ_opt()
-        .expect("a date after today exists")
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight exists");
-    (0..=180)
-        .find_map(|m| {
-            tz.from_local_datetime(&(midnight + Duration::minutes(m)))
-                .earliest()
+pub fn next_local_midnight(now: &ZonedDateTime) -> Timestamp {
+    // `jiff` resolves a wall-clock time inside a gap by moving it FORWARD by
+    // the gap's length ("compatible" disambiguation), so a midnight that does
+    // not exist becomes the first real instant of the day, never later than
+    // the day's true start (same direction as the old three-hour search).
+    now.date()
+        .tomorrow()
+        .ok()
+        .and_then(|d| d.to_zoned_datetime(now.time_zone().clone()).ok())
+        .map(|z| z.timestamp())
+        .or_else(|| {
+            now.timestamp()
+                .checked_add(SignedDuration::from_hours(1))
+                .ok()
         })
-        .map(|t| t.with_timezone(&Utc))
-        .unwrap_or_else(|| now.with_timezone(&Utc) + Duration::hours(1))
+        .unwrap_or(now.timestamp())
 }
 
 /// One request to one person.
@@ -419,7 +421,7 @@ impl Request {
 /// let who = Requester { role: "r".into(), session_id: "s".into(), claude_pid: 1,
 ///     claude_start_secs: 1, managed: true };
 /// let _forged = Approval { kind: KindId::Secret, subject: "S".into(), requester: who,
-///     approved_at: chrono::Utc::now(), expires_at: None };
+///     approved_at: jiff::Timestamp::now(), expires_at: None };
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -427,9 +429,9 @@ pub struct Approval {
     pub kind: KindId,
     pub subject: String,
     pub requester: Requester,
-    pub approved_at: DateTime<Utc>,
+    pub approved_at: Timestamp,
     /// `None` for forever.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 #[cfg(feature = "test-support")]
@@ -439,8 +441,8 @@ impl Approval {
         kind: KindId,
         subject: &str,
         requester: Requester,
-        approved_at: DateTime<Utc>,
-        expires_at: Option<DateTime<Utc>>,
+        approved_at: Timestamp,
+        expires_at: Option<Timestamp>,
     ) -> Self {
         Self {
             kind,
@@ -455,143 +457,58 @@ impl Approval {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::FixedOffset;
+    use jiff::civil::date;
 
-    /// A test-only zone with ONE spring-forward gap, so the DST-gap tests need
-    /// no zone database (chrono-tz is unmaintained, RUSTSEC-2026-0555). The
-    /// offsets and the instant are the real ones for the two dates tested;
-    /// outside the gap it is a plain fixed offset on each side.
-    #[derive(Clone, Copy, Debug)]
-    struct GapZone {
-        /// UTC offset (seconds) before the transition
-        before: i32,
-        /// UTC offset (seconds) from the transition on
-        after: i32,
-        /// The transition, as a UTC instant
-        transition: DateTime<Utc>,
+    fn utc(y: i16, mo: i8, d: i8, h: i8, mi: i8) -> Timestamp {
+        date(y, mo, d)
+            .at(h, mi, 0, 0)
+            .in_tz("UTC")
+            .unwrap()
+            .timestamp()
     }
 
-    /// Carries its zone: `DateTime::timezone()` rebuilds the zone from the
-    /// offset alone (`TimeZone::from_offset`), and `next_local_midnight`
-    /// depends on that to find the gap.
-    #[derive(Clone, Copy, Debug)]
-    struct GapOffset(i32, GapZone);
-
-    impl std::fmt::Display for GapOffset {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{:+}s", self.0)
-        }
+    fn hours(n: i64) -> SignedDuration {
+        SignedDuration::from_hours(n)
     }
 
-    impl chrono::Offset for GapOffset {
-        fn fix(&self) -> FixedOffset {
-            FixedOffset::east_opt(self.0).unwrap()
-        }
-    }
-
-    impl TimeZone for GapZone {
-        type Offset = GapOffset;
-        fn from_offset(o: &GapOffset) -> Self {
-            o.1
-        }
-        fn offset_from_local_date(&self, l: &chrono::NaiveDate) -> chrono::LocalResult<GapOffset> {
-            self.offset_from_local_datetime(&l.and_hms_opt(0, 0, 0).unwrap())
-        }
-        fn offset_from_local_datetime(
-            &self,
-            l: &chrono::NaiveDateTime,
-        ) -> chrono::LocalResult<GapOffset> {
-            // local wall-clock readings of the transition instant, either side
-            let gap_start = self.transition.naive_utc() + Duration::seconds(self.before.into());
-            let gap_end = self.transition.naive_utc() + Duration::seconds(self.after.into());
-            if *l < gap_start {
-                chrono::LocalResult::Single(GapOffset(self.before, *self))
-            } else if *l >= gap_end {
-                chrono::LocalResult::Single(GapOffset(self.after, *self))
-            } else {
-                chrono::LocalResult::None
-            }
-        }
-        fn offset_from_utc_date(&self, u: &chrono::NaiveDate) -> GapOffset {
-            self.offset_from_utc_datetime(&u.and_hms_opt(0, 0, 0).unwrap())
-        }
-        fn offset_from_utc_datetime(&self, u: &chrono::NaiveDateTime) -> GapOffset {
-            GapOffset(
-                if *u >= self.transition.naive_utc() {
-                    self.after
-                } else {
-                    self.before
-                },
-                *self,
-            )
-        }
-    }
-
-    /// Control: the fake zone is a gap where the real one is, and nowhere else.
-    #[test]
-    fn the_test_zone_has_exactly_one_gap() {
-        let beirut = GapZone {
-            before: 2 * 3600,
-            after: 3 * 3600,
-            transition: Utc.with_ymd_and_hms(2026, 3, 28, 22, 0, 0).unwrap(),
-        };
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 3, 29).unwrap();
-        assert_eq!(
-            beirut.from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap()),
-            chrono::LocalResult::None
-        );
-        assert!(beirut
-            .from_local_datetime(&day.and_hms_opt(0, 59, 59).unwrap())
-            .earliest()
-            .is_none());
-        assert_eq!(
-            beirut
-                .from_local_datetime(&day.and_hms_opt(1, 0, 0).unwrap())
-                .earliest()
-                .unwrap()
-                .with_timezone(&Utc),
-            Utc.with_ymd_and_hms(2026, 3, 28, 22, 0, 0).unwrap()
-        );
-        assert!(beirut
-            .from_local_datetime(&day.pred_opt().unwrap().and_hms_opt(23, 59, 59).unwrap())
-            .earliest()
-            .is_some());
+    fn secs(n: i64) -> SignedDuration {
+        SignedDuration::from_secs(n)
     }
 
     /// 2026-10-07 h:m in Phoenix (UTC-7, no DST), host time zone irrelevant.
-    fn at(h: u32, m: u32) -> DateTime<FixedOffset> {
-        FixedOffset::west_opt(7 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 10, 7, h, m, 0)
+    fn at(h: i8, m: i8) -> ZonedDateTime {
+        date(2026, 10, 7)
+            .at(h, m, 0, 0)
+            .in_tz("America/Phoenix")
             .unwrap()
     }
 
     #[test]
     fn next_local_midnight_is_in_the_given_time_zone() {
-        assert_eq!(
-            next_local_midnight(at(18, 0)),
-            Utc.with_ymd_and_hms(2026, 10, 8, 7, 0, 0).unwrap()
-        );
+        assert_eq!(next_local_midnight(&at(18, 0)), utc(2026, 10, 8, 7, 0));
     }
 
     /// Review C1: midnight does not exist in Beirut on 2026-03-29 (clocks go
     /// 00:00 EET -> 01:00 EEST). The day starts at 22:00Z, not 3h later.
     #[test]
     fn a_dst_gap_midnight_is_the_first_real_instant_of_the_day() {
-        let beirut = GapZone {
-            before: 2 * 3600,
-            after: 3 * 3600,
-            transition: Utc.with_ymd_and_hms(2026, 3, 28, 22, 0, 0).unwrap(),
-        };
-        let now = beirut.with_ymd_and_hms(2026, 3, 28, 20, 0, 0).unwrap();
-        assert_eq!(
-            next_local_midnight(now),
-            Utc.with_ymd_and_hms(2026, 3, 28, 22, 0, 0).unwrap()
-        );
+        // jiff's bundled zone database knows the real rule (the chrono build
+        // needed a hand-made zone because chrono-tz is unmaintained).
+        let now = date(2026, 3, 28)
+            .at(20, 0, 0, 0)
+            .in_tz("Asia/Beirut")
+            .unwrap();
+        assert_eq!(next_local_midnight(&now), utc(2026, 3, 28, 22, 0));
+        // control: the gap is real, 00:00 on the 29th does not exist locally
+        let wall = date(2026, 3, 29)
+            .at(0, 30, 0, 0)
+            .in_tz("Asia/Beirut")
+            .unwrap();
+        assert_eq!(wall.hour(), 1, "a nonexistent 00:30 reads as 01:30");
         // and a midnight maximum cannot outlive it
         let max = MaxGrant::UntilLocalMidnight;
-        assert!(Grant::for_duration(Duration::hours(4)).within(max, now));
-        assert!(!Grant::for_duration(Duration::hours(4) + Duration::seconds(1)).within(max, now));
+        assert!(Grant::for_duration(hours(4)).within(max, &now));
+        assert!(!Grant::for_duration(hours(4) + secs(1)).within(max, &now));
     }
 
     /// Review C1, the western case: Santiago's 2026-09-06 midnight is a gap
@@ -599,16 +516,11 @@ mod tests {
     /// the evening before.
     #[test]
     fn a_dst_gap_west_of_utc_is_not_hours_early() {
-        let santiago = GapZone {
-            before: -4 * 3600,
-            after: -3 * 3600,
-            transition: Utc.with_ymd_and_hms(2026, 9, 6, 4, 0, 0).unwrap(),
-        };
-        let now = santiago.with_ymd_and_hms(2026, 9, 5, 18, 0, 0).unwrap();
-        assert_eq!(
-            next_local_midnight(now),
-            Utc.with_ymd_and_hms(2026, 9, 6, 4, 0, 0).unwrap()
-        );
+        let now = date(2026, 9, 5)
+            .at(18, 0, 0, 0)
+            .in_tz("America/Santiago")
+            .unwrap();
+        assert_eq!(next_local_midnight(&now), utc(2026, 9, 6, 4, 0));
     }
 
     /// Board 134 (CireSnave, 2026-10-07): the requester states how long, the
@@ -620,11 +532,11 @@ mod tests {
         let now = at(18, 0);
         let max = KindId::Secret.max();
         assert_eq!(max, MaxGrant::Finite);
-        assert!(Grant::Until(now.with_timezone(&Utc) + Duration::days(3650)).within(max, now));
-        assert!(Grant::for_duration(Duration::days(30)).within(max, now));
-        assert!(!Grant::Forever.within(max, now));
+        assert!(Grant::Until(now.timestamp() + hours(87600)).within(max, &now));
+        assert!(Grant::for_duration(hours(720)).within(max, &now));
+        assert!(!Grant::Forever.within(max, &now));
         // control: the dialog bypass still may be forever
-        assert!(Grant::Forever.within(KindId::LaneDialogBypass.max(), now));
+        assert!(Grant::Forever.within(KindId::LaneDialogBypass.max(), &now));
     }
 
     /// The midnight maximum still works for any kind that uses it.
@@ -632,36 +544,36 @@ mod tests {
     fn an_until_midnight_maximum_stops_at_midnight() {
         let now = at(18, 0);
         let max = MaxGrant::UntilLocalMidnight;
-        let midnight = Utc.with_ymd_and_hms(2026, 10, 8, 7, 0, 0).unwrap();
-        assert!(Grant::Until(midnight).within(max, now));
-        assert!(!Grant::Until(midnight + Duration::seconds(1)).within(max, now));
-        assert!(!Grant::Forever.within(max, now));
+        let midnight = utc(2026, 10, 8, 7, 0);
+        assert!(Grant::Until(midnight).within(max, &now));
+        assert!(!Grant::Until(midnight + secs(1)).within(max, &now));
+        assert!(!Grant::Forever.within(max, &now));
     }
 
     #[test]
     fn a_dialog_bypass_may_be_granted_forever() {
-        assert!(Grant::Forever.within(KindId::LaneDialogBypass.max(), at(9, 0)));
+        assert!(Grant::Forever.within(KindId::LaneDialogBypass.max(), &at(9, 0)));
     }
 
     #[test]
     fn a_for_maximum_is_measured_from_the_moment_of_showing() {
         let now = at(9, 0);
-        let max = MaxGrant::For(Duration::hours(1));
-        let utc = now.with_timezone(&Utc);
-        assert!(Grant::for_duration(Duration::hours(1)).within(max, now));
-        assert!(!Grant::for_duration(Duration::hours(1) + Duration::seconds(1)).within(max, now));
-        assert!(Grant::Until(utc + Duration::hours(1)).within(max, now));
-        assert!(!Grant::Until(utc + Duration::hours(2)).within(max, now));
-        assert!(!Grant::Forever.within(max, now));
+        let max = MaxGrant::For(hours(1));
+        let utc = now.timestamp();
+        assert!(Grant::for_duration(hours(1)).within(max, &now));
+        assert!(!Grant::for_duration(hours(1) + secs(1)).within(max, &now));
+        assert!(Grant::Until(utc + hours(1)).within(max, &now));
+        assert!(!Grant::Until(utc + hours(2)).within(max, &now));
+        assert!(!Grant::Forever.within(max, &now));
     }
 
     #[test]
     fn a_grant_that_ends_before_it_starts_is_never_within() {
         let now = at(9, 0);
-        let past = now.with_timezone(&Utc) - Duration::minutes(1);
-        assert!(!Grant::Until(past).within(MaxGrant::Forever, now));
-        assert!(!Grant::For { secs: 0 }.within(MaxGrant::Forever, now));
-        assert!(!Grant::For { secs: -60 }.within(MaxGrant::Forever, now));
+        let past = now.timestamp() - secs(60);
+        assert!(!Grant::Until(past).within(MaxGrant::Forever, &now));
+        assert!(!Grant::For { secs: 0 }.within(MaxGrant::Forever, &now));
+        assert!(!Grant::For { secs: -60 }.within(MaxGrant::Forever, &now));
     }
 
     /// Review I1: these panicked before.
@@ -670,18 +582,18 @@ mod tests {
         let now = at(9, 0);
         for secs in [i64::MAX, 9_000_000_000_000, i64::MIN] {
             let g = Grant::For { secs };
-            assert_eq!(g.end_at(now.with_timezone(&Utc)), Err(Unrepresentable));
-            assert!(!g.within(MaxGrant::Forever, now), "{secs}");
-            assert!(g.describe(now.with_timezone(&Utc)).contains("impossible"));
+            assert_eq!(g.end_at(now.timestamp()), Err(Unrepresentable));
+            assert!(!g.within(MaxGrant::Forever, &now), "{secs}");
+            assert!(g.describe(now.timestamp()).contains("impossible"));
         }
     }
 
     #[test]
     fn end_of_each_grant() {
-        let now = at(9, 0).with_timezone(&Utc);
+        let now = at(9, 0).timestamp();
         assert_eq!(
-            Grant::for_duration(Duration::hours(1)).end_at(now),
-            Ok(Some(now + Duration::hours(1)))
+            Grant::for_duration(hours(1)).end_at(now),
+            Ok(Some(now + hours(1)))
         );
         assert_eq!(Grant::Until(now).end_at(now), Ok(Some(now)));
         assert_eq!(Grant::Forever.end_at(now), Ok(None));
@@ -689,11 +601,11 @@ mod tests {
 
     #[test]
     fn forever_is_described_loudly_and_nothing_else_is() {
-        let now = at(9, 0).with_timezone(&Utc);
+        let now = at(9, 0).timestamp();
         assert!(Grant::Forever.describe(now).contains("FOREVER"));
         for g in [
-            Grant::for_duration(Duration::hours(1)),
-            Grant::Until(now + Duration::days(400)),
+            Grant::for_duration(hours(1)),
+            Grant::Until(now + hours(9600)),
         ] {
             let d = g.describe(now);
             assert!(d.contains("until") && !d.contains("FOREVER"), "{d}");
@@ -704,10 +616,10 @@ mod tests {
     /// loud, distinct form; one within today is not.
     #[test]
     fn an_end_after_today_is_described_loudly() {
-        let now = at(9, 0).with_timezone(&Utc);
+        let now = at(9, 0).timestamp();
         for g in [
-            Grant::for_duration(Duration::hours(20)),
-            Grant::Until(now + Duration::days(3)),
+            Grant::for_duration(hours(20)),
+            Grant::Until(now + hours(72)),
         ] {
             assert!(
                 g.describe(now).contains("*** LONGER THAN TODAY"),
@@ -715,10 +627,7 @@ mod tests {
                 g.describe(now)
             );
         }
-        for g in [
-            Grant::for_duration(Duration::hours(1)),
-            Grant::Until(now + Duration::hours(2)),
-        ] {
+        for g in [Grant::for_duration(hours(1)), Grant::Until(now + hours(2))] {
             assert!(
                 !g.describe(now).contains("LONGER THAN TODAY"),
                 "{}",
@@ -730,7 +639,7 @@ mod tests {
 
     #[test]
     fn short_grants_show_their_seconds() {
-        let now = at(9, 0).with_timezone(&Utc);
+        let now = at(9, 0).timestamp();
         assert!(Grant::For { secs: 59 }.describe(now).contains("0h 00m 59s"));
     }
 
@@ -760,10 +669,10 @@ mod tests {
         let now = at(9, 0);
         let max = KindId::RestorePlan.max();
         assert_eq!(max, MaxGrant::OneUse);
-        assert!(Grant::OneUse.within(max, now));
-        assert!(!Grant::Forever.within(max, now));
-        assert!(!Grant::for_duration(Duration::seconds(1)).within(max, now));
-        assert!(!Grant::Until(now.with_timezone(&Utc) + Duration::hours(1)).within(max, now));
+        assert!(Grant::OneUse.within(max, &now));
+        assert!(!Grant::Forever.within(max, &now));
+        assert!(!Grant::for_duration(secs(1)).within(max, &now));
+        assert!(!Grant::Until(now.timestamp() + hours(1)).within(max, &now));
     }
 
     /// And a one-use grant is within no kind that is about a length: it must
@@ -775,22 +684,22 @@ mod tests {
             MaxGrant::Finite,
             MaxGrant::Forever,
             MaxGrant::UntilLocalMidnight,
-            MaxGrant::For(Duration::hours(1)),
+            MaxGrant::For(hours(1)),
         ] {
-            assert!(!Grant::OneUse.within(max, now), "{max:?}");
+            assert!(!Grant::OneUse.within(max, &now), "{max:?}");
         }
         for k in KindId::ALL
             .into_iter()
             .filter(|k| k.max() != MaxGrant::OneUse)
         {
-            assert!(!Grant::OneUse.within(k.max(), now), "{k:?}");
+            assert!(!Grant::OneUse.within(k.max(), &now), "{k:?}");
         }
     }
 
     /// The person is shown "one use", never a time, and never FOREVER.
     #[test]
     fn a_one_use_grant_is_described_as_one_use() {
-        let now = at(9, 0).with_timezone(&Utc);
+        let now = at(9, 0).timestamp();
         assert_eq!(Grant::OneUse.describe(now), "one use");
         assert_eq!(Grant::OneUse.end_at(now), Ok(None));
         // control: forever still shouts
@@ -915,8 +824,8 @@ mod tests {
         assert_eq!(k.max(), MaxGrant::OneUse);
         assert_eq!(k.scope(), Scope::ThisRequester);
         assert!(KindId::ALL.contains(&k));
-        assert!(!Grant::Forever.within(k.max(), at(9, 0)));
-        assert!(Grant::OneUse.within(k.max(), at(9, 0)));
+        assert!(!Grant::Forever.within(k.max(), &at(9, 0)));
+        assert!(Grant::OneUse.within(k.max(), &at(9, 0)));
     }
 
     /// ⚠️ `ALL` is a public array: its length is part of the API (3 to 4 is

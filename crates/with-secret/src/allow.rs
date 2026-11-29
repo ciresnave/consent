@@ -230,7 +230,7 @@ pub fn audit_events(
 ) -> Vec<crate::audit::Event> {
     plan.iter()
         .map(|p| crate::audit::Event {
-            at: chrono::Utc::now(),
+            at: jiff::Timestamp::now(),
             event: kind.into(),
             secret: p.name.clone(),
             role: role.into(),
@@ -347,7 +347,7 @@ pub fn warnings(plan: &[Planned], known_roles: &[String]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::vault::{Access, Secret};
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     fn s(l: &[&str]) -> Vec<String> {
         l.iter().map(|x| x.to_string()).collect()
@@ -370,7 +370,7 @@ mod tests {
                     value: "x".into(),
                     env_var: "E".into(),
                     access: Access::Write,
-                    created_at: Utc::now(),
+                    created_at: Timestamp::now(),
                     rotate_by: None,
                     lanes: s(l),
                 },

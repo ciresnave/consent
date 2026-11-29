@@ -10,7 +10,8 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Local, Utc};
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 
 use crate::consent::{Consent, ConsentOutcome};
 use crate::request::{Approval, Grant, Request};
@@ -92,7 +93,7 @@ fn clip(s: &str, max: usize) -> String {
 /// not in it; the caller logs them. Who and Duration are never clipped; the
 /// subject and the reason are cleaned and clipped (review I2). Duration comes
 /// before the reason, so a dialog that cuts the tail cuts the reason first.
-pub fn prompt_text(req: &Request, grant: &Grant, now: DateTime<Utc>) -> String {
+pub fn prompt_text(req: &Request, grant: &Grant, now: Timestamp) -> String {
     let r = &req.requester;
     let role = clean(&r.role);
     let who = if r.managed {
@@ -186,14 +187,14 @@ pub struct HelloChannel<C: Consent> {
     pub consent: C,
     /// The clock; injectable so a test can make time pass while the person
     /// decides.
-    pub clock: Box<dyn Fn() -> DateTime<Utc>>,
+    pub clock: Box<dyn Fn() -> Timestamp>,
 }
 
 impl<C: Consent> HelloChannel<C> {
     pub fn new(consent: C) -> Self {
         Self {
             consent,
-            clock: Box::new(Utc::now),
+            clock: Box::new(Timestamp::now),
         }
     }
 }
@@ -209,7 +210,10 @@ impl<C: Consent> Channel for HelloChannel<C> {
             return Outcome::Refused(e);
         }
         let shown_at = (self.clock)();
-        if !grant.within(req.kind.max(), shown_at.with_timezone(&Local)) {
+        if !grant.within(
+            req.kind.max(),
+            &shown_at.to_zoned_datetime(TimeZone::system()),
+        ) {
             return Outcome::Refused(format!(
                 "{} is over the maximum for {:?}",
                 grant.describe(shown_at),
@@ -268,7 +272,7 @@ impl Channel for PushChannel {
 mod tests {
     use super::*;
     use crate::request::{KindId, Requester};
-    use chrono::{Duration as Span, TimeZone};
+    use jiff::SignedDuration as Span;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -291,8 +295,8 @@ mod tests {
         }
     }
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 7, 16, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        "2026-10-07T16:00:00Z".parse().unwrap()
     }
 
     /// A clock that reads `t0`, then `t0 + later` on every later reading:
@@ -400,14 +404,14 @@ Reason given: forged"
 
     #[test]
     fn an_approval_keeps_the_end_that_was_shown_not_one_from_the_approval() {
-        let ch = channel(|| ConsentOutcome::Approved, Span::minutes(1));
-        let g = Grant::for_duration(Span::hours(1));
+        let ch = channel(|| ConsentOutcome::Approved, Span::from_mins(1));
+        let g = Grant::for_duration(Span::from_hours(1));
         match ch.present(&bypass(), &g, WAIT) {
             Outcome::Approved(a) => {
-                assert_eq!(a.approved_at, t0() + Span::minutes(1));
+                assert_eq!(a.approved_at, t0() + Span::from_mins(1));
                 assert_eq!(
                     a.expires_at,
-                    Some(t0() + Span::hours(1)),
+                    Some(t0() + Span::from_hours(1)),
                     "stretched by the wait"
                 );
                 assert_eq!(
@@ -422,8 +426,8 @@ Reason given: forged"
 
     #[test]
     fn a_grant_that_ends_while_the_person_decides_is_refused() {
-        let ch = channel(|| ConsentOutcome::Approved, Span::minutes(10));
-        let g = Grant::Until(t0() + Span::minutes(5));
+        let ch = channel(|| ConsentOutcome::Approved, Span::from_mins(10));
+        let g = Grant::Until(t0() + Span::from_mins(5));
         assert!(matches!(
             ch.present(&bypass(), &g, WAIT),
             Outcome::Refused(_)
@@ -444,7 +448,7 @@ Reason given: forged"
     /// end (it is spent when the restore runs, not when a clock says).
     #[test]
     fn a_one_use_approval_says_one_use_and_has_no_end() {
-        let ch = channel(|| ConsentOutcome::Approved, Span::days(3));
+        let ch = channel(|| ConsentOutcome::Approved, Span::from_hours(24 * 3));
         match ch.present(&restore(), &Grant::OneUse, WAIT) {
             Outcome::Approved(a) => {
                 assert_eq!(a.kind, KindId::RestorePlan);
@@ -464,10 +468,10 @@ Reason given: forged"
     /// Anything that asks a restore for a duration is refused before a prompt.
     #[test]
     fn a_restore_asked_for_a_duration_is_refused_without_a_prompt() {
-        let ch = channel(|| ConsentOutcome::Approved, Span::minutes(1));
+        let ch = channel(|| ConsentOutcome::Approved, Span::from_mins(1));
         for g in [
-            Grant::for_duration(Span::hours(1)),
-            Grant::Until(t0() + Span::hours(1)),
+            Grant::for_duration(Span::from_hours(1)),
+            Grant::Until(t0() + Span::from_hours(1)),
             Grant::Forever,
         ] {
             assert!(matches!(
@@ -480,7 +484,7 @@ Reason given: forged"
 
     #[test]
     fn a_forever_approval_has_no_end() {
-        let ch = channel(|| ConsentOutcome::Approved, Span::days(3));
+        let ch = channel(|| ConsentOutcome::Approved, Span::from_hours(24 * 3));
         match ch.present(&bypass(), &Grant::Forever, WAIT) {
             Outcome::Approved(a) => assert_eq!(a.expires_at, None),
             o => panic!("{o:?}"),
@@ -500,7 +504,7 @@ Reason given: forged"
                 Outcome::Unavailable("x".into()),
             ),
         ] {
-            let ch = channel(answer, Span::zero());
+            let ch = channel(answer, Span::ZERO);
             assert_eq!(ch.present(&bypass(), &Grant::Forever, WAIT), want);
         }
     }
@@ -509,7 +513,7 @@ Reason given: forged"
     /// person is not even asked.
     #[test]
     fn a_grant_over_the_kinds_maximum_is_refused_without_asking() {
-        let ch = channel(|| ConsentOutcome::Approved, Span::zero());
+        let ch = channel(|| ConsentOutcome::Approved, Span::ZERO);
         let r = req(
             KindId::Secret,
             "overmind",
@@ -529,7 +533,7 @@ Reason given: forged"
 
     #[test]
     fn an_over_long_role_is_refused_without_asking_never_clipped() {
-        let ch = channel(|| ConsentOutcome::Approved, Span::zero());
+        let ch = channel(|| ConsentOutcome::Approved, Span::ZERO);
         let r = req(
             KindId::LaneDialogBypass,
             &"r".repeat(MAX_ROLE_CHARS + 1),
@@ -602,7 +606,7 @@ Reason given: forged"
     #[test]
     fn the_prompt_is_exactly_who_what_and_how_long() {
         let r = req(KindId::Secret, "overmind", "TJ_DB", "run: psql", true);
-        let g = Grant::for_duration(Span::hours(1));
+        let g = Grant::for_duration(Span::from_hours(1));
         assert_eq!(
             prompt_text(&r, &g, t0()),
             format!(
@@ -639,7 +643,7 @@ Reason given: forged"
             let mut r = req(kind, "overmind", "S", "x", true);
             r.summary = "run: psql -f seed.sql".into();
             r.reason = "seed the prod db".into();
-            let text = prompt_text(&r, &Grant::for_duration(Span::minutes(5)), t0());
+            let text = prompt_text(&r, &Grant::for_duration(Span::from_mins(5)), t0());
             assert!(
                 text.ends_with("\n\nReason given: seed the prod db"),
                 "{kind:?}: {text}"
@@ -654,7 +658,7 @@ Reason given: forged"
         for reason in ["", "   ", "\n\u{202E}\t"] {
             let mut r = req(KindId::Secret, "overmind", "S", "x", true);
             r.reason = reason.into();
-            let text = prompt_text(&r, &Grant::for_duration(Span::minutes(5)), t0());
+            let text = prompt_text(&r, &Grant::for_duration(Span::from_mins(5)), t0());
             assert!(
                 text.ends_with("\n\nReason given: (none given)"),
                 "{reason:?}: {text}"
@@ -675,7 +679,7 @@ Reason given: forged"
         ] {
             let mut r = req(KindId::Secret, "overmind", "S", "x", true);
             r.reason = filler.into();
-            let text = prompt_text(&r, &Grant::for_duration(Span::minutes(5)), t0());
+            let text = prompt_text(&r, &Grant::for_duration(Span::from_mins(5)), t0());
             assert!(
                 text.ends_with("Reason given: (none given)"),
                 "{filler:?}: {text}"
@@ -717,7 +721,7 @@ Reason given: forged"
     #[test]
     fn the_prompt_names_the_kind_and_the_subject() {
         let r = req(KindId::Secret, "overmind", "subject", "x", true);
-        let text = prompt_text(&r, &Grant::for_duration(Span::minutes(5)), t0());
+        let text = prompt_text(&r, &Grant::for_duration(Span::from_mins(5)), t0());
         assert!(
             text.contains(KindId::Secret.name()) && text.contains("subject"),
             "{text}"
@@ -789,7 +793,7 @@ Reason given: forged"
         let bound = req(KindId::LaneDialogBypass, "pm", &subject, "r", true);
         let g = Grant::Forever;
         assert!(prompt_text(&bound, &g, t0()).contains("lane 'fuel', dialog 'trust'"));
-        let ch = channel(|| ConsentOutcome::Approved, Span::minutes(1));
+        let ch = channel(|| ConsentOutcome::Approved, Span::from_mins(1));
         assert!(matches!(ch.present(&bound, &g, WAIT), Outcome::Approved(_)));
         let bare = req(KindId::LaneDialogBypass, "pm", "trust", "r", true);
         assert!(matches!(ch.present(&bare, &g, WAIT), Outcome::Refused(_)));

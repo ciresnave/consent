@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Masking a short value would rewrite ordinary words in command output, and a
@@ -53,10 +54,10 @@ pub struct Secret {
     /// The variable name the child sees, e.g. `DATABASE_URL`.
     pub env_var: String,
     pub access: Access,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Least privilege (e): a write credential should be short-lived. Nothing
     /// enforces rotation; `vault list` flags a secret past this date.
-    pub rotate_by: Option<NaiveDate>,
+    pub rotate_by: Option<Date>,
     /// Roles allowed to request this secret, matched exactly. Empty means
     /// nobody (fail-closed), which is also what a legacy entry reads as.
     #[serde(default)]
@@ -312,14 +313,13 @@ fn remove_if_present(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Utc};
 
     fn secret(value: &str) -> Secret {
         Secret {
             value: value.into(),
             env_var: "DATABASE_URL".into(),
             access: Access::Read,
-            created_at: Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap(),
+            created_at: "2026-10-01T00:00:00Z".parse().unwrap(),
             rotate_by: None,
             lanes: vec![],
         }
@@ -330,6 +330,16 @@ mod tests {
         let legacy = r#"{"value":"v","env_var":"E","access":"read","created_at":"2026-10-01T00:00:00Z","rotate_by":null}"#;
         let s: Secret = serde_json::from_str(legacy).unwrap();
         assert!(s.lanes.is_empty());
+    }
+
+    /// R1 (chrono -> jiff): a vault entry the chrono-era build wrote (nanosecond
+    /// fraction, `Z`, a plain date for `rotate_by`) must still load.
+    #[test]
+    fn a_chrono_era_entry_with_fraction_and_rotate_by_loads() {
+        let old = r#"{"value":"v","env_var":"E","access":"write","created_at":"2026-10-01T08:30:00.123456789Z","rotate_by":"2026-12-01","lanes":["pm"]}"#;
+        let s: Secret = serde_json::from_str(old).unwrap();
+        assert_eq!(s.lanes, vec!["pm"]);
+        assert!(s.rotate_by.is_some());
     }
 
     #[test]

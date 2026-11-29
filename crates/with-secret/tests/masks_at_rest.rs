@@ -8,7 +8,7 @@
 //! protector's key: every file that parses as masks is tried against the
 //! true value, which is the strongest guess there is.
 
-use chrono::Utc;
+use jiff::Timestamp;
 use with_secret::mask::{mask_with_hashes, masks_json, HashMask};
 use with_secret::vault::{Access, Protector, Secret, Vault, VaultStore};
 
@@ -34,7 +34,7 @@ fn vault() -> Vault {
             value: VALUE.into(),
             env_var: "DATABASE_URL".into(),
             access: Access::Read,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             rotate_by: None,
             lanes: vec!["humboldt".into()],
         },
