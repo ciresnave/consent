@@ -3,7 +3,7 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
-## Unreleased (**BREAKING**: `chrono` replaced by `jiff` in both crates' public API; the gate allocates the number, pre-1.0 a 0.18.0)
+## 0.18.0 (**BREAKING**: `chrono` replaced by `jiff` in both crates' public API; allocated by pm-assist 2026-11-29)
 
 - **user-request / with-secret: `chrono` is gone, `jiff` 1.0 replaces it (ROADMAP R1; RUSTSEC-2026-0543 ignore deleted).** `lane-state` 0.36.2 (jiff only) is the last thing that pulled `chrono` in.
 - **Public API (breaking):** `DateTime<Utc>` -> `jiff::Timestamp` (`Approval::{approved_at, expires_at, for_test}`, `Grant::Until`, `end_at`, `describe`, `Store` timestamps); `chrono::Duration` -> `jiff::SignedDuration` (`MaxGrant::For`, `Grant::for_duration`, `DENIAL_COOLDOWN`, `GATE_CLOSED_AFTER_REPAIR`, `RESERVATION_TTL`, with-secret `RunArgs::window`); `Grant::within` and `next_local_midnight` now take `&jiff::ZonedDateTime` (the zone decides midnight).
