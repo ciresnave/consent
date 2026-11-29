@@ -10,7 +10,7 @@
 use super::*;
 use crate::channel::{Channel, HelloChannel};
 use crate::consent::{Consent, ConsentOutcome};
-use chrono::TimeZone;
+
 use std::cell::RefCell;
 use tempfile::tempdir;
 
@@ -44,12 +44,12 @@ impl Consent for Hello {
     }
 }
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 10, 7, 16, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    "2026-10-07T16:00:00Z".parse().unwrap()
 }
 
-fn mins(m: i64) -> DateTime<Utc> {
-    t0() + Duration::minutes(m)
+fn mins(m: i64) -> Timestamp {
+    t0() + SignedDuration::from_mins(m)
 }
 
 fn who(role: &str) -> Requester {
@@ -74,7 +74,7 @@ fn req(role: &str, subject: &str) -> Request {
 }
 
 fn hour() -> Grant {
-    Grant::for_duration(Duration::hours(1))
+    Grant::for_duration(SignedDuration::from_hours(1))
 }
 
 fn open(dir: &Path) -> Store {
@@ -82,7 +82,7 @@ fn open(dir: &Path) -> Store {
 }
 
 /// Hello, with the clock stopped at `now`.
-fn hello(answer: fn() -> ConsentOutcome, now: DateTime<Utc>) -> HelloChannel<Hello> {
+fn hello(answer: fn() -> ConsentOutcome, now: Timestamp) -> HelloChannel<Hello> {
     HelloChannel {
         consent: Hello {
             answer,
@@ -111,7 +111,7 @@ fn answer_via(
     id: &str,
     bound_hash: &str,
     ch: &HelloChannel<Hello>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Option<String>, String> {
     let mut s = open(dir);
     let asking = s.begin_answer_at(id, bound_hash, now, &AuditOnly)?;
@@ -155,14 +155,14 @@ fn a_pending_request_survives_a_restart_and_grants_nothing() {
 fn a_pending_request_has_no_timeout() {
     let d = tempdir().unwrap();
     let id = submit(d.path(), "overmind", "TJ_DB", "plan-1");
-    let later = t0() + Duration::days(3);
+    let later = t0() + SignedDuration::from_hours(24 * 3);
     let ch = hello(approve, later);
     let granted = answer_via(d.path(), &id, "plan-1", &ch, later).unwrap();
     assert!(granted.is_some());
     let s = open(d.path());
     assert_eq!(
         s.grants()[0].approval.expires_at,
-        Some(later + Duration::hours(1))
+        Some(later + SignedDuration::from_hours(1))
     );
 }
 
@@ -196,7 +196,7 @@ fn approving_grants_exactly_the_requested_duration() {
     let s = open(d.path());
     assert_eq!(s.grants().len(), 1);
     let a = &s.grants()[0].approval;
-    assert_eq!(a.expires_at, Some(t0() + Duration::hours(1)));
+    assert_eq!(a.expires_at, Some(t0() + SignedDuration::from_hours(1)));
     assert_eq!(a.requester, who("overmind"));
     assert!(s.pending().is_empty(), "the request is spent");
 }
@@ -214,7 +214,7 @@ fn an_approval_for_another_duration_is_refused() {
         subject: "TJ_DB".into(),
         requester: who("overmind"),
         approved_at: t0(),
-        expires_at: Some(t0() + Duration::hours(100)),
+        expires_at: Some(t0() + SignedDuration::from_hours(100)),
     });
     let err = s
         .resolve_at(&asking.reservation, &longer, t0(), &AuditOnly)
@@ -228,7 +228,7 @@ fn an_approval_for_another_duration_is_refused() {
         subject: "TJ_DB".into(),
         requester: who("overmind"),
         approved_at: t0(),
-        expires_at: Some(t0() + Duration::hours(1)),
+        expires_at: Some(t0() + SignedDuration::from_hours(1)),
     });
     s.resolve_at(&asking.reservation, &right, t0(), &AuditOnly)
         .unwrap();
@@ -378,7 +378,7 @@ fn an_altered_pending_request_fails_closed() {
     let edits: [(&str, Edit); 5] = [
         ("subject", |p| p.request.subject = "PROD_ROOT".into()),
         ("duration", |p| {
-            p.grant = Grant::for_duration(Duration::hours(100))
+            p.grant = Grant::for_duration(SignedDuration::from_hours(100))
         }),
         ("requester", |p| p.request.requester.role = "pm".into()),
         ("bound_hash", |p| p.bound_hash = "plan-evil".into()),
@@ -686,7 +686,7 @@ fn a_restore_request_that_asks_for_a_duration_is_refused() {
     let r = restore("agentlife", PLAN);
     for g in [
         hour(),
-        Grant::Until(t0() + Duration::days(1)),
+        Grant::Until(t0() + SignedDuration::from_hours(24 * 1)),
         Grant::Forever,
         Grant::For { secs: 1 },
     ] {
@@ -825,7 +825,7 @@ fn a_crash_before_the_answer_keeps_the_restore_pending_and_it_prompts_again() {
     assert!(s.grants().is_empty(), "nothing was granted");
     drop(s);
     // the reservation of the dead prompt ends; a later answer prompts anew
-    let later = t0() + Duration::minutes(30);
+    let later = t0() + SignedDuration::from_mins(30);
     let ch = hello(approve, later);
     answer_via(d.path(), &id, PLAN, &ch, later).unwrap();
     assert_eq!(
@@ -859,7 +859,7 @@ fn a_restore_approval_with_an_end_is_refused() {
         subject: asking.request.subject.clone(),
         requester: who("agentlife"),
         approved_at: t0(),
-        expires_at: Some(t0() + Duration::hours(1)),
+        expires_at: Some(t0() + SignedDuration::from_hours(1)),
     });
     assert!(s
         .resolve_at(&asking.reservation, &timed, t0(), &AuditOnly)

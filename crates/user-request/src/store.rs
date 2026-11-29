@@ -45,7 +45,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use chrono::{DateTime, Duration, Local, Utc};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -98,7 +99,7 @@ impl Alert for AuditOnly {
 
 /// After a denial or a timeout, the same role may not ask about the same
 /// subject again for this long.
-pub const DENIAL_COOLDOWN: Duration = Duration::minutes(10);
+pub const DENIAL_COOLDOWN: SignedDuration = SignedDuration::from_mins(10);
 /// At most this many prompts per role per rolling hour.
 pub const PROMPTS_PER_HOUR: usize = 6;
 /// At most this many prompts per rolling hour in front of the person, from
@@ -107,10 +108,10 @@ pub const PROMPTS_PER_HOUR_FOR_THE_PERSON: usize = 20;
 /// This many denials or timeouts for one role in an hour raise an alert.
 pub const DENIALS_BEFORE_ALERT: usize = 3;
 /// After a repair, the gate refuses every prompt for this long.
-pub const GATE_CLOSED_AFTER_REPAIR: Duration = Duration::hours(1);
+pub const GATE_CLOSED_AFTER_REPAIR: SignedDuration = SignedDuration::from_hours(1);
 /// A reservation older than this can no longer be resolved: no channel
 /// waits that long (Hello waits at most 9 minutes).
-pub const RESERVATION_TTL: Duration = Duration::minutes(15);
+pub const RESERVATION_TTL: SignedDuration = SignedDuration::from_mins(15);
 /// How long `open` waits for another process's lock before giving up.
 pub const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long a read or rename that fails (a file briefly held by an
@@ -119,8 +120,8 @@ const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 
 // A repair that drops the gate's memory (a lost key) must not shorten any
 // of its windows (review 3, M5).
-const _: () = assert!(DENIAL_COOLDOWN.num_seconds() <= GATE_CLOSED_AFTER_REPAIR.num_seconds());
-const _: () = assert!(3600 <= GATE_CLOSED_AFTER_REPAIR.num_seconds());
+const _: () = assert!(DENIAL_COOLDOWN.as_secs() <= GATE_CLOSED_AFTER_REPAIR.as_secs());
+const _: () = assert!(3600 <= GATE_CLOSED_AFTER_REPAIR.as_secs());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredGrant {
@@ -180,7 +181,7 @@ impl Ended {
 pub struct Attempt {
     /// 128 random bits, hex.
     pub id: String,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub requester: Requester,
     pub kind: KindId,
     /// Normalised (`normal_subject`), so `DB`, `db` and `DB ` share a cooldown.
@@ -233,7 +234,7 @@ struct GrantsFile {
     /// revocation whose prompts file was never written still ends them
     /// (second review of #2b, finding 4). Absent in older files.
     #[serde(default)]
-    ended: BTreeMap<String, DateTime<Utc>>,
+    ended: BTreeMap<String, Timestamp>,
     /// Requests nobody has answered yet; they outlive the process, the
     /// reboot and the day (`pending.rs`). Absent in older files.
     #[serde(default)]
@@ -249,7 +250,7 @@ struct Header {
 #[derive(Serialize, Deserialize)]
 struct AuditLine {
     prev: String,
-    at: DateTime<Utc>,
+    at: Timestamp,
     event: String,
     detail: String,
 }
@@ -281,7 +282,7 @@ pub struct Store {
     seq: u64,
     grants: Vec<StoredGrant>,
     revoked: BTreeSet<String>,
-    ended: BTreeMap<String, DateTime<Utc>>,
+    ended: BTreeMap<String, Timestamp>,
     pending: Vec<PendingRequest>,
     attempts: Vec<Attempt>,
     untrusted: Option<Untrusted>,
@@ -399,12 +400,12 @@ impl Store {
             _lock: lock,
         };
         if store.untrusted.is_none() {
-            store.load(&check_path, Utc::now())?;
+            store.load(&check_path, Timestamp::now())?;
         }
         Ok(store)
     }
 
-    fn load(&mut self, check_path: &Path, now: DateTime<Utc>) -> Result<(), String> {
+    fn load(&mut self, check_path: &Path, now: Timestamp) -> Result<(), String> {
         let grants = read_signed(&self.dir.join("grants.json"), &self.key)?;
         let attempts = read_signed(&self.dir.join("attempts.json"), &self.key)?;
         // the key check: a match, or (missing check, review I2) files that
@@ -608,7 +609,7 @@ impl Store {
     /// the real store is never overwritten. A store whose FILES are
     /// untrusted may save (that is how a revocation lands) but stays
     /// untrusted: only `repair` restores trust.
-    pub(crate) fn save(&mut self, now: DateTime<Utc>) -> Result<(), String> {
+    pub(crate) fn save(&mut self, now: Timestamp) -> Result<(), String> {
         self.save_ordered(now, false)
     }
 
@@ -618,7 +619,7 @@ impl Store {
     /// prompts file cannot be written), prompts first where it is ADDED (an
     /// approval never leaves a grant whose prompt is still open, review 5,
     /// I-1).
-    fn save_ordered(&mut self, now: DateTime<Utc>, attempts_first: bool) -> Result<(), String> {
+    fn save_ordered(&mut self, now: Timestamp, attempts_first: bool) -> Result<(), String> {
         self.writable()?;
         if let Some(Untrusted::Key(why)) = &self.untrusted {
             return Err(format!("refusing to save: {why}"));
@@ -636,7 +637,7 @@ impl Store {
             ended: self
                 .ended
                 .iter()
-                .filter(|(_, at)| **at > now - Duration::days(1))
+                .filter(|(_, at)| **at > now - SignedDuration::from_hours(24 * 1))
                 .map(|(id, at)| (id.clone(), *at))
                 .collect(),
             pending: self.pending.clone(),
@@ -644,7 +645,7 @@ impl Store {
         let attempts: Vec<&Attempt> = self
             .attempts
             .iter()
-            .filter(|a| a.at > now - Duration::days(1))
+            .filter(|a| a.at > now - SignedDuration::from_hours(24 * 1))
             .collect();
         let gbytes = signed_file(
             &self.key,
@@ -694,7 +695,7 @@ impl Store {
 
     /// Stores an approval the channel returned, within its kind's maximum
     /// (review 3, I4). Only `resolve` calls it. The caller saves.
-    fn add(&mut self, approval: Approval, now: DateTime<Utc>) -> Result<String, String> {
+    fn add(&mut self, approval: Approval, now: Timestamp) -> Result<String, String> {
         self.trustworthy()?;
         if approval.kind == KindId::LaneDialogBypass
             && crate::request::parse_lane_dialog_subject(&approval.subject).is_none()
@@ -723,7 +724,7 @@ impl Store {
         };
         if !grant.within(
             approval.kind.max(),
-            approval.approved_at.with_timezone(&Local),
+            &approval.approved_at.to_zoned_datetime(TimeZone::system()),
         ) {
             return Err(format!(
                 "the approval is longer than {:?} allows ({:?})",
@@ -738,7 +739,7 @@ impl Store {
             } else {
                 "FOREVER".to_string()
             },
-            |e| e.to_rfc3339(),
+            |e| e.to_string(),
         );
         self.audit(
             now,
@@ -758,7 +759,7 @@ impl Store {
     /// Is there a live, unrevoked grant of `kind` for `subject`, whoever holds
     /// it? One-use kinds allow at most one at a time, so two taps for the same
     /// plan can never give two uses.
-    pub(crate) fn has_unspent(&self, kind: KindId, subject: &str, now: DateTime<Utc>) -> bool {
+    pub(crate) fn has_unspent(&self, kind: KindId, subject: &str, now: Timestamp) -> bool {
         self.active_at(now).into_iter().any(|g| {
             g.approval.kind == kind
                 && normal_subject(&g.approval.subject) == normal_subject(subject)
@@ -775,7 +776,7 @@ impl Store {
     /// stays unspent. A consumer must authorise the action with
     /// `spend_one_use` (and run it only on `Ok`), never with `find` alone.
     pub fn find(&self, kind: KindId, subject: &str, requester: &Requester) -> Option<&StoredGrant> {
-        self.find_at(kind, subject, requester, Utc::now())
+        self.find_at(kind, subject, requester, Timestamp::now())
     }
 
     pub(crate) fn find_at(
@@ -783,7 +784,7 @@ impl Store {
         kind: KindId,
         subject: &str,
         requester: &Requester,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Option<&StoredGrant> {
         // the chain is checked here too, so a reset since `open` is seen at
         // once (review 3, I5)
@@ -817,10 +818,10 @@ impl Store {
 
     /// Every grant that has not expired or been revoked.
     pub fn active(&self) -> Vec<&StoredGrant> {
-        self.active_at(Utc::now())
+        self.active_at(Timestamp::now())
     }
 
-    pub(crate) fn active_at(&self, now: DateTime<Utc>) -> Vec<&StoredGrant> {
+    pub(crate) fn active_at(&self, now: Timestamp) -> Vec<&StoredGrant> {
         self.grants
             .iter()
             .filter(|g| live(g, now) && !self.revoked.contains(&g.id))
@@ -839,7 +840,7 @@ impl Store {
         subject: &str,
         requester: &Requester,
     ) -> Result<String, String> {
-        self.spend_one_use_at(kind, subject, requester, Utc::now())
+        self.spend_one_use_at(kind, subject, requester, Timestamp::now())
     }
 
     pub(crate) fn spend_one_use_at(
@@ -847,7 +848,7 @@ impl Store {
         kind: KindId,
         subject: &str,
         requester: &Requester,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<String, String> {
         if kind.max() != MaxGrant::OneUse {
             return Err(format!("{kind:?} is not a one use kind: nothing to spend"));
@@ -876,10 +877,10 @@ impl Store {
     /// on an untrustworthy store unless its key is the problem (then its
     /// grants are unknown, and only `repair` helps).
     pub fn revoke(&mut self, id: &str) -> Result<bool, String> {
-        self.revoke_at(id, Utc::now())
+        self.revoke_at(id, Timestamp::now())
     }
 
-    pub(crate) fn revoke_at(&mut self, id: &str, now: DateTime<Utc>) -> Result<bool, String> {
+    pub(crate) fn revoke_at(&mut self, id: &str, now: Timestamp) -> Result<bool, String> {
         self.writable()?;
         self.key_known()?;
         let known = self.grants.iter().any(|g| g.id == id) && !self.revoked.contains(id);
@@ -896,10 +897,10 @@ impl Store {
     /// prompt so no approval still in flight becomes a grant (review 3,
     /// I3). Returns how many grants it revoked.
     pub fn revoke_all(&mut self) -> Result<usize, String> {
-        self.revoke_all_at(Utc::now())
+        self.revoke_all_at(Timestamp::now())
     }
 
-    pub(crate) fn revoke_all_at(&mut self, now: DateTime<Utc>) -> Result<usize, String> {
+    pub(crate) fn revoke_all_at(&mut self, now: Timestamp) -> Result<usize, String> {
         self.writable()?;
         self.key_known()?;
         let n = self.revoke_everything(now)?;
@@ -917,14 +918,14 @@ impl Store {
         kind: KindId,
         subject: Option<&str>,
     ) -> Result<usize, String> {
-        self.revoke_matching_at(kind, subject, Utc::now())
+        self.revoke_matching_at(kind, subject, Timestamp::now())
     }
 
     pub(crate) fn revoke_matching_at(
         &mut self,
         kind: KindId,
         subject: Option<&str>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<usize, String> {
         self.writable()?;
         self.key_known()?;
@@ -978,7 +979,7 @@ impl Store {
         Ok(n)
     }
 
-    fn revoke_everything(&mut self, now: DateTime<Utc>) -> Result<usize, String> {
+    fn revoke_everything(&mut self, now: Timestamp) -> Result<usize, String> {
         let ids: Vec<String> = self
             .grants
             .iter()
@@ -1035,12 +1036,12 @@ impl Store {
     /// Trust returns only once the revocations are SAVED (review 3, C1): a
     /// repair whose save fails leaves the store untrusted.
     pub fn repair(&mut self, protector: &dyn Protector) -> Result<RepairReport, String> {
-        self.repair_at(Utc::now(), protector)
+        self.repair_at(Timestamp::now(), protector)
     }
 
     pub(crate) fn repair_at(
         &mut self,
-        now: DateTime<Utc>,
+        now: Timestamp,
         protector: &dyn Protector,
     ) -> Result<RepairReport, String> {
         self.writable()?;
@@ -1081,7 +1082,7 @@ impl Store {
             "repaired",
             &format!(
                 "revoked={revoked} grants-known={grants_known} gate-closed-until={} was: {was}",
-                (now + GATE_CLOSED_AFTER_REPAIR).to_rfc3339()
+                (now + GATE_CLOSED_AFTER_REPAIR)
             ),
         )?;
         self.untrusted = None;
@@ -1108,7 +1109,7 @@ impl Store {
         subject: &str,
         alert: &dyn Alert,
     ) -> Result<Reservation, String> {
-        self.may_ask_at(requester, kind, subject, Utc::now(), alert)
+        self.may_ask_at(requester, kind, subject, Timestamp::now(), alert)
     }
 
     pub(crate) fn may_ask_at(
@@ -1116,7 +1117,7 @@ impl Store {
         requester: &Requester,
         kind: KindId,
         subject: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         alert: &dyn Alert,
     ) -> Result<Reservation, String> {
         self.reserve(requester, kind, subject, now, alert, None)
@@ -1130,7 +1131,7 @@ impl Store {
         requester: &Requester,
         kind: KindId,
         subject: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         alert: &dyn Alert,
         pending: Option<String>,
     ) -> Result<Reservation, String> {
@@ -1192,7 +1193,7 @@ impl Store {
         &mut self,
         role: &str,
         subject: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         alert: &dyn Alert,
     ) -> Result<(), String> {
         if let Err(why) = self.trustworthy() {
@@ -1201,7 +1202,7 @@ impl Store {
             self.alert_once(role, "untrusted", &why, now, alert)?;
             return Err(why);
         }
-        let within = |a: &Attempt, d: Duration| now < a.at + d;
+        let within = |a: &Attempt, d: SignedDuration| now < a.at + d;
         if let Some(r) = self
             .attempts
             .iter()
@@ -1222,13 +1223,13 @@ impl Store {
         }) {
             return Err(format!(
                 "'{role}' was refused about '{subject}' less than {} minutes ago",
-                DENIAL_COOLDOWN.num_minutes()
+                DENIAL_COOLDOWN.as_mins()
             ));
         }
         let prompts = |only: Option<&str>| {
             self.attempts
                 .iter()
-                .filter(|a| a.outcome.is_prompt() && within(a, Duration::hours(1)))
+                .filter(|a| a.outcome.is_prompt() && within(a, SignedDuration::from_hours(1)))
                 .filter(|a| only.is_none_or(|r| a.requester.role == r))
                 .count()
         };
@@ -1259,7 +1260,7 @@ impl Store {
         outcome: &Outcome,
         alert: &dyn Alert,
     ) -> Result<Option<String>, String> {
-        self.resolve_at(reservation, outcome, Utc::now(), alert)
+        self.resolve_at(reservation, outcome, Timestamp::now(), alert)
     }
 
     /// `resolve`, undone in memory on any error (review 4, M-a): a grant
@@ -1269,7 +1270,7 @@ impl Store {
         &mut self,
         reservation: &Reservation,
         outcome: &Outcome,
-        now: DateTime<Utc>,
+        now: Timestamp,
         alert: &dyn Alert,
     ) -> Result<Option<String>, String> {
         let before = (
@@ -1298,7 +1299,7 @@ impl Store {
         &mut self,
         reservation: &Reservation,
         outcome: &Outcome,
-        now: DateTime<Utc>,
+        now: Timestamp,
         alert: &dyn Alert,
     ) -> Result<Option<String>, String> {
         self.writable()?;
@@ -1324,7 +1325,7 @@ impl Store {
                 "attempt {} was reserved at {}, more than {} minutes ago",
                 a.id,
                 a.at,
-                RESERVATION_TTL.num_minutes()
+                RESERVATION_TTL.as_mins()
             ));
         }
         let (role, subject) = (a.requester.role.clone(), a.subject.clone());
@@ -1371,7 +1372,7 @@ impl Store {
                 if ap.expires_at.is_some_and(|e| e <= now) {
                     return Err(format!(
                         "the approval ended at {} before it could be recorded",
-                        ap.expires_at.map(|e| e.to_rfc3339()).unwrap_or_default()
+                        ap.expires_at.map(|e| e.to_string()).unwrap_or_default()
                     ));
                 }
                 if let Some(asked) = &asked {
@@ -1427,7 +1428,7 @@ impl Store {
                 .filter(|a| {
                     a.requester.role == role
                         && a.outcome.is_refusal()
-                        && now < a.at + Duration::hours(1)
+                        && now < a.at + SignedDuration::from_hours(1)
                 })
                 .count();
             if refusals >= DENIALS_BEFORE_ALERT {
@@ -1446,7 +1447,7 @@ impl Store {
         role: &str,
         reason: &str,
         what: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         alert: &dyn Alert,
     ) -> Result<(), String> {
         let tag = format!("alert:{reason}");
@@ -1454,7 +1455,7 @@ impl Store {
             a.outcome == Ended::Alerted
                 && a.requester.role == role
                 && a.subject == tag
-                && now < a.at + Duration::hours(1)
+                && now < a.at + SignedDuration::from_hours(1)
         });
         if recent {
             return Ok(());
@@ -1480,7 +1481,7 @@ impl Store {
     /// store is untrusted from that moment, not only from the next open
     /// (review 3, I5). A chain that cannot be READ right now is an error,
     /// never a reset.
-    fn audit(&mut self, at: DateTime<Utc>, event: &str, detail: &str) -> Result<(), String> {
+    fn audit(&mut self, at: Timestamp, event: &str, detail: &str) -> Result<(), String> {
         self.writable()?;
         let path = self.dir.join("audit.jsonl");
         let (count, prev) = match self.check_chain() {
@@ -1801,7 +1802,7 @@ fn nobody(role: &str) -> Requester {
     }
 }
 
-fn live(g: &StoredGrant, now: DateTime<Utc>) -> bool {
+fn live(g: &StoredGrant, now: Timestamp) -> bool {
     g.approval.expires_at.is_none_or(|e| e > now)
 }
 
@@ -1927,7 +1928,7 @@ fn signed_bytes(seq: u64, body: &[u8]) -> Vec<u8> {
 fn quarantine(path: &Path) -> String {
     let to = path.with_extension(format!(
         "rejected-{}-{}",
-        Utc::now().format("%Y%m%dT%H%M%S%.3f"),
+        Timestamp::now().strftime("%Y%m%dT%H%M%S%.3f"),
         &random_id()[..8]
     ));
     let _ = std::fs::rename(path, &to);

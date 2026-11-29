@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Runs one command with one secret, after its owner approves via Windows Hello. Stops accidental exposure, not deliberate misuse - see WITH-SECRET-DESIGN.md section 3."
 
 [dependencies]
-chrono = { version = "0.4.45", features = ["serde"] }
+jiff = { version = "1.0.3", features = ["serde"] }
 getrandom = "0.4.3"
 lane-state.workspace = true
 user-request = { version = "0.17.2", path = "../user-request" }

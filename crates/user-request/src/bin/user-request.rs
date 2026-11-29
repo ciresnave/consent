@@ -7,7 +7,8 @@
 
 use std::process::ExitCode;
 
-use chrono::{Local, Utc};
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use user_request::locate::{dir, head_copy, PROTECTOR};
 use user_request::store::{Store, Untrusted, GATE_CLOSED_AFTER_REPAIR};
 
@@ -98,8 +99,8 @@ fn list() -> Result<u8, String> {
         let until = a
             .expires_at
             .map(|e| {
-                e.with_timezone(&Local)
-                    .format("%Y-%m-%d %H:%M %Z")
+                e.to_zoned_datetime(TimeZone::system())
+                    .strftime("%Y-%m-%d %H:%M %Z")
                     .to_string()
             })
             .unwrap_or_default();
@@ -133,7 +134,7 @@ fn revoke(target: &str) -> Result<u8, String> {
 }
 
 fn repair() -> Result<u8, String> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let Some(mut s) = open(false)? else {
         println!("no store yet: nothing to repair");
         return Ok(0);
@@ -147,8 +148,8 @@ fn repair() -> Result<u8, String> {
         );
     }
     let resume = (now + GATE_CLOSED_AFTER_REPAIR)
-        .with_timezone(&Local)
-        .format("%H:%M %Z");
+        .to_zoned_datetime(TimeZone::system())
+        .strftime("%H:%M %Z");
     // review 3, M1: grants that could not be read were not counted
     let unknown = if r.grants_known {
         String::new()

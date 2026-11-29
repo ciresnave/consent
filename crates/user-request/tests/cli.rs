@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use user_request::dpapi::Dpapi;
 use user_request::request::{next_local_midnight, Approval, KindId, Requester};
 use user_request::store::{AuditOnly, Store};
@@ -43,7 +43,7 @@ fn seed(dir: &Path) -> (String, String) {
         claude_start_secs: 1,
         managed: true,
     };
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mk = |kind, subject: &str, expires_at| {
         Approval::for_test(kind, subject, who.clone(), now, expires_at)
     };
@@ -51,7 +51,7 @@ fn seed(dir: &Path) -> (String, String) {
     let mut grant = |mut ap: Approval| {
         let r = s.may_ask(&who, ap.kind, &ap.subject, &AuditOnly).unwrap();
         // given after the reservation, as a channel would
-        ap.approved_at = Utc::now();
+        ap.approved_at = Timestamp::now();
         s.resolve(&r, &Outcome::Approved(ap), &AuditOnly)
             .unwrap()
             .unwrap()
@@ -62,7 +62,7 @@ fn seed(dir: &Path) -> (String, String) {
         None,
     ));
     // a Secret may not outlive local midnight
-    let soon = (now + Duration::minutes(5)).min(next_local_midnight(now));
+    let soon = (now + SignedDuration::from_mins(5)).min(next_local_midnight(&now.to_zoned_datetime(jiff::tz::TimeZone::system())));
     let timed = grant(mk(KindId::Secret, "db", Some(soon)));
     (forever, timed)
 }
@@ -206,7 +206,7 @@ fn list_shows_an_unspent_one_use_approval_as_one_use_not_forever() {
     let r = s
         .may_ask(&who, KindId::RestorePlan, &subject, &AuditOnly)
         .unwrap();
-    let ap = Approval::for_test(KindId::RestorePlan, &subject, who, Utc::now(), None);
+    let ap = Approval::for_test(KindId::RestorePlan, &subject, who, Timestamp::now(), None);
     let id = s
         .resolve(&r, &Outcome::Approved(ap), &AuditOnly)
         .unwrap()
