@@ -2366,3 +2366,26 @@ fn placement_paths_differing_only_by_case_do_not_share_an_approval() {
     assert!(s.find_at(KindId::SecretPlacement, a, &r, t0()).is_some());
     assert!(s.find_at(KindId::SecretPlacement, b, &r, t0()).is_none());
 }
+
+/// R1 (chrono -> jiff): files written by the chrono-era build must still
+/// load. The literals are what chrono's serde wrote: RFC 3339 with a `Z`,
+/// no fraction when it is zero, nanosecond digits trimmed to 9 otherwise.
+#[test]
+fn a_chrono_era_grants_file_still_loads() {
+    let old = r#"{"grants":[{"id":"aa","approval":{"kind":"Secret","subject":"DB","requester":{"role":"overmind","session_id":"s","claude_pid":1,"claude_start_secs":2,"managed":false},"approved_at":"2026-10-07T16:00:00Z","expires_at":"2026-10-07T17:00:00.123456789Z"}},{"id":"bb","approval":{"kind":"Secret","subject":"DB2","requester":{"role":"overmind","session_id":"s","claude_pid":1,"claude_start_secs":2,"managed":false},"approved_at":"2026-10-07T16:00:00.5Z","expires_at":null}}],"revoked":["cc"],"ended":{"dd":"2026-10-07T16:00:00Z"}}"#;
+    let f: GrantsFile = serde_json::from_str(old).expect("old grants.json must load");
+    assert_eq!(f.grants.len(), 2);
+    assert_eq!(f.ended.len(), 1);
+    assert!(f.grants[0].approval.expires_at.is_some());
+    assert!(f.grants[1].approval.expires_at.is_none());
+    // and what we write now is read back by what we read now
+    let back: GrantsFile = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+    assert_eq!(back.grants, f.grants);
+}
+
+#[test]
+fn a_chrono_era_audit_line_and_attempt_still_load() {
+    let line = r#"{"prev":"00","at":"2026-10-07T16:00:00.039639900Z","event":"granted","detail":"x"}"#;
+    let l: AuditLine = serde_json::from_str(line).expect("old audit line must load");
+    assert_eq!(l.event, "granted");
+}

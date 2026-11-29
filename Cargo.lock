@@ -593,9 +593,9 @@ dependencies = [
 
 [[package]]
 name = "lane-state"
-version = "0.35.0"
+version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "549b25df282269a682b9d899647a436ffce9ab4a2910747dd4f55c5c6a612be0"
+checksum = "5954d04309388fbd86593d0a86862fe9c463ae3684f149b29fe5c5e1ed6977c8"
 dependencies = [
  "jiff",
  "rustix",
