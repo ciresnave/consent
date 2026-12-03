@@ -3,6 +3,10 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## 0.18.1 (allocated by pm-assist 2026-12-03; docs only)
+
+- ROADMAP: the finished R1 row (leave `chrono`) is removed. No code or dependency change.
+
 ## 0.18.0 (**BREAKING**: `chrono` replaced by `jiff` in both crates' public API; allocated by pm-assist 2026-11-29)
 
 - **user-request / with-secret: `chrono` is gone, `jiff` 1.0 replaces it (ROADMAP R1; RUSTSEC-2026-0543 ignore deleted).** `lane-state` 0.36.2 (jiff only) is the last thing that pulled `chrono` in.
