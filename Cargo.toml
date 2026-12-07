@@ -15,4 +15,4 @@ repository = "https://github.com/ciresnave/consent"
 
 # Published crates.io versions only: no path or git dependencies across repos.
 [workspace.dependencies]
-lane-state = "0.36.2"
+lane-state = "0.38.2"
