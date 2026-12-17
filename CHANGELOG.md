@@ -3,6 +3,10 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## 0.19.1 (allocated by pm-assist 2026-12-17; CI only)
+
+- CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).
+
 ## 0.19.0 (allocated by pm-assist 2026-12-07; **Breaking**: `with-secret` public signatures take `lane-state` 0.38 types; security: RUSTSEC-2026-0649/0650)
 
 - **`serde_json` 1.0.157 is now the minimum** in both crates (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
