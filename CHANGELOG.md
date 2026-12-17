@@ -3,6 +3,10 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## 0.19.2 (allocated by pm-assist 2026-12-17)
+
+- `lane-state` 0.39.5 (from 0.38.2), no source change.
+
 ## 0.19.1 (allocated by pm-assist 2026-12-17; CI only)
 
 - CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).
