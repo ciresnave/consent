@@ -3,6 +3,10 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## 0.19.3 (allocated by pm-assist 2026-12-17; CI only)
+
+- CI: the per-file licence gate is coderipper's SUP-016 check (coderipper 0.52.4 from crates.io, config in `.coderipper.toml`); `.github/spdx_gate.py` is removed.
+
 ## 0.19.2 (allocated by pm-assist 2026-12-17)
 
 - `lane-state` 0.39.5 (from 0.38.2), no source change.

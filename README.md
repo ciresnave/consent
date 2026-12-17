@@ -43,7 +43,7 @@ approvals keep working; renaming it would orphan them.
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-python3 .github/spdx_gate.py --self-test && python3 .github/spdx_gate.py
+coderipper check SUP-016 --project . --deny medium    # every source file declares its licence
 ```
 
 The minimum supported Rust version is in `Cargo.toml` (`rust-version`) and is checked in CI.
