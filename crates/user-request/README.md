@@ -28,6 +28,7 @@ code requesting something from a user could use them interchangeably"*.
 | `LaneDialogBypass` (lane-restart) | **FOREVER** | one lane's one dialog (`lane 'fuel', dialog 'trust'`, shown whole in the prompt); any requester may use it |
 | `RestorePlan` (agentlife) | **ONE USE**: no duration, never forever (board 150, CireSnave 2026-10-08: *"One-shot."*) | one frozen plan (subject `plan <hash>`; `bound_hash` is the same hash); any requester may use it, because a restore after a reboot is asked for by a new process |
 | `SecretPlacement` (secretant) | **ONE USE**: no duration, never forever (board 498 A, CireSnave 2026-11-24) | one secret NAME into one absolute file PATH (subject `NAME -> PATH`, shown whole, never a value; a subject over 200 characters is refused, never clipped; the NAME folds case, the PATH is compared exactly); this requester only |
+| `SecretRun` (secretant) | **ONE USE**: no duration, never forever | one secret NAME handed to ONE command (subject `NAME run ["cmd","arg"...]`: the FULL argv as compact JSON, shown whole, never a value; a subject over 200 characters is refused, never clipped; the NAME folds case, the argv is compared exactly); this requester only |
 
 ### Placement (`SecretPlacement`)
 
@@ -40,6 +41,10 @@ closed), the target must be a plain file (not a symlink or reparse point), and a
 owner-only (Windows: its DACL names only the owner, SYSTEM and Administrators; Unix: not group- or
 world-accessible, parent not writable by others). ⚠️ A target that does not exist yet has no ACL to read: the
 writer must create it owner-only, and the Windows parent directory is not checked. Spent with `spend_one_use` BEFORE the write; a crash needs a fresh approval.
+
+### Run (`SecretRun`)
+
+The question is the COMMAND, because the command is the risk: a secret handed to the wrong program is leaked, so the person is shown the whole argv, not just the secret's name. The subject is `NAME run ARGV`, parsed by ONE strict parser (`parse_secret_run_subject`): ARGV is a compact JSON array of strings that must re-serialise to the very text shown (one spelling per command), the program is not empty, and no argument holds a control or invisible character. Approval is per call: one use, no pre-approved argv, spent with `spend_one_use` BEFORE the command starts. No value ever appears in a request.
 
 ### One-shot kinds (`RestorePlan`)
 

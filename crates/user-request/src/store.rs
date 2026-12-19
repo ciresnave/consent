@@ -1815,6 +1815,12 @@ pub fn normal_subject(s: &str) -> String {
     if let Some((name, path)) = crate::request::parse_secret_placement_subject(s.trim()) {
         return format!("{} -> {path}", name.to_ascii_lowercase());
     }
+    // A run subject is `NAME run ARGV`: the name folds, the ARGV is exact
+    // (`rm /Tmp` and `rm /tmp` are two commands, never one approval).
+    if let Some((name, _)) = crate::request::parse_secret_run_subject(s.trim()) {
+        let argv = &s.trim()[name.len()..];
+        return format!("{}{argv}", name.to_ascii_lowercase());
+    }
     // ASCII only (review 5, M-3): Unicode folding would make the Kelvin sign
     // in "\u{212A}_TOKEN" the same subject as "k_token"
     s.trim().to_ascii_lowercase()

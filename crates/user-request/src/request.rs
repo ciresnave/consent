@@ -63,16 +63,22 @@ pub enum KindId {
     /// CireSnave 2026-11-24). The subject is `NAME -> PATH` (never a value).
     /// Spent before the write; a crash needs a fresh approval.
     SecretPlacement,
+    /// secretant: run ONE command with ONE secret in its environment, once.
+    /// The subject is `NAME run [ARGV...]`, the FULL argv shown whole, because
+    /// the command is the risk (a secret handed to the wrong program is
+    /// leaked). Per call: no pre-approved argv. Spent before the command starts.
+    SecretRun,
 }
 
 impl KindId {
     /// Every kind, for checks that must cover all of them. ⚠️ A public
-    /// array: growing it (3 to 4 for `SecretPlacement`) is a breaking change.
-    pub const ALL: [KindId; 4] = [
+    /// array: growing it (3 to 4 for `SecretPlacement`, 4 to 5 for `SecretRun`) is a breaking change.
+    pub const ALL: [KindId; 5] = [
         KindId::Secret,
         KindId::LaneDialogBypass,
         KindId::RestorePlan,
         KindId::SecretPlacement,
+        KindId::SecretRun,
     ];
 
     pub fn name(self) -> &'static str {
@@ -81,6 +87,7 @@ impl KindId {
             KindId::LaneDialogBypass => "auto-answer a lane startup dialog",
             KindId::RestorePlan => "restore lanes",
             KindId::SecretPlacement => "place a secret in a file",
+            KindId::SecretRun => "run a command with a secret",
         }
     }
 
@@ -93,6 +100,7 @@ impl KindId {
             KindId::LaneDialogBypass => MaxGrant::Forever,
             KindId::RestorePlan => MaxGrant::OneUse,
             KindId::SecretPlacement => MaxGrant::OneUse,
+            KindId::SecretRun => MaxGrant::OneUse,
         }
     }
 
@@ -107,6 +115,8 @@ impl KindId {
             // The asking process is the binding: a placement is for the
             // session that asked, and a restart voids it.
             KindId::SecretPlacement => Scope::ThisRequester,
+            // Same binding: the session that asked, and a restart voids it.
+            KindId::SecretRun => Scope::ThisRequester,
         }
     }
 }
@@ -241,6 +251,46 @@ pub fn parse_secret_placement_subject(subject: &str) -> Option<(&str, &str)> {
     }
     let (name, path) = subject.split_once(" -> ")?;
     (plain_part(name) && plain_path(path)).then_some((name, path))
+}
+
+/// The subject of a `SecretRun` request: `NAME run ARGV`, the secret's name
+/// and the FULL argv of the ONE command it goes to, as a compact JSON array of
+/// strings (`["psql","-f","seed.sql"]`), so every argument's edges are
+/// unambiguous. Never a value. Refused, never clipped, when the whole subject
+/// would pass `MAX_SUBJECT_CHARS`, or when any argument holds a control or
+/// invisible character.
+pub fn secret_run_subject(name: &str, argv: &[&str]) -> Result<String, String> {
+    let s = format!(
+        "{name} run {}",
+        serde_json::to_string(argv).map_err(|e| e.to_string())?
+    );
+    if parse_secret_run_subject(&s).is_none() {
+        return Err(format!(
+            "a run is `NAME run [\"cmd\",\"arg\"...]`: NAME 1 to {MAX_LANE_DIALOG_PART_CHARS} characters of letters, digits, '-', '_' or '.'; a non-empty argv whose program is not empty, no control or invisible character in any argument, and the whole subject at most {MAX_SUBJECT_CHARS} characters"
+        ));
+    }
+    Ok(s)
+}
+
+/// The (name, argv) a subject names, if it is exactly the shape
+/// `secret_run_subject` makes: ONE strict parser. The argv must re-serialise
+/// to the very text shown, so no second spelling of the same command exists.
+pub fn parse_secret_run_subject(subject: &str) -> Option<(&str, Vec<String>)> {
+    if subject.chars().count() > MAX_SUBJECT_CHARS {
+        return None;
+    }
+    let (name, json) = subject.split_once(" run ")?;
+    if !plain_part(name) {
+        return None;
+    }
+    let argv: Vec<String> = serde_json::from_str(json).ok()?;
+    if argv.first().is_none_or(|p| p.is_empty())
+        || argv.iter().any(|a| crate::channel::clean(a) != *a)
+        || serde_json::to_string(&argv).ok()? != json
+    {
+        return None;
+    }
+    Some((name, argv))
 }
 
 /// What the approver grants. A request-side choice: once approved, what is
@@ -402,6 +452,9 @@ impl Request {
             }
             KindId::SecretPlacement if parse_secret_placement_subject(&self.subject).is_none() => {
                 Err("a placement request must be 'NAME -> PATH' (absolute path, at most 200 characters)".into())
+            }
+            KindId::SecretRun if parse_secret_run_subject(&self.subject).is_none() => {
+                Err("a run request must be 'NAME run [\"cmd\",\"arg\"...]' (full argv, at most 200 characters)".into())
             }
             _ => Ok(()),
         }
@@ -831,8 +884,8 @@ mod tests {
     /// ⚠️ `ALL` is a public array: its length is part of the API (3 to 4 is
     /// the 0.17.0 break). A new kind must change this, and the README list.
     #[test]
-    fn the_kind_list_is_the_four_the_readme_names() {
-        assert_eq!(KindId::ALL.len(), 4);
+    fn the_kind_list_is_the_five_the_readme_names() {
+        assert_eq!(KindId::ALL.len(), 5);
         let readme = include_str!("../README.md");
         for k in KindId::ALL {
             assert!(readme.contains(&format!("`{k:?}`")), "README omits {k:?}");
@@ -846,6 +899,90 @@ mod tests {
             .next()
             .unwrap();
         assert!(!section.contains("`SecretPlacement`"));
+        assert!(!section.contains("`SecretRun`"));
+    }
+
+    // -- SecretRun (secretant run_with_secret, pm-platform TASK 2026-12-19) ---
+
+    #[test]
+    fn a_run_is_one_use_this_requester_and_not_forever() {
+        let k = KindId::SecretRun;
+        assert_eq!(k.max(), MaxGrant::OneUse);
+        assert_eq!(k.scope(), Scope::ThisRequester);
+        assert!(KindId::ALL.contains(&k));
+        assert!(!Grant::Forever.within(k.max(), &at(9, 0)));
+        assert!(!Grant::for_duration(secs(60)).within(k.max(), &at(9, 0)));
+        assert!(Grant::OneUse.within(k.max(), &at(9, 0)));
+        assert_eq!(serde_json::to_string(&k).unwrap(), "\"SecretRun\"");
+    }
+
+    #[test]
+    fn a_run_subject_shows_the_whole_argv_and_has_one_spelling() {
+        let s = secret_run_subject("TJ_DB", &["psql", "-f", "seed sql", "a\"b\\c"]).unwrap();
+        assert_eq!(s, r#"TJ_DB run ["psql","-f","seed sql","a\"b\\c"]"#);
+        let (n, argv) = parse_secret_run_subject(&s).unwrap();
+        assert_eq!((n, argv.len()), ("TJ_DB", 4));
+        assert_eq!(argv[3], "a\"b\\c");
+        // the same argv with another command is another subject
+        assert_ne!(
+            s,
+            secret_run_subject("TJ_DB", &["psql", "-f", "other"]).unwrap()
+        );
+        for bad in [
+            "TJ_DB run []",               // no command
+            "TJ_DB run [\"\"]",           // empty program
+            "TJ_DB run [ \"psql\" ]",     // not the compact spelling
+            "TJ_DB run [\"ps\\u0071l\"]", // escaped spelling of the same text
+            "TJ_DB run [\"a\\nb\"]",      // control character
+            "TJ_DB run [\"a\\u202eb\"]",  // bidi override
+            "TJ_DB run [\"a\",1]",        // not all strings
+            "TJ_DB run \"psql\"",         // not an array
+            "TJ DB run [\"psql\"]",       // name has a space
+            "TJ_DB [\"psql\"]",           // no `run`
+            "TJ_DB run [\"psql\"] x",     // trailing text
+        ] {
+            assert!(parse_secret_run_subject(bad).is_none(), "{bad:?}");
+        }
+        assert!(secret_run_subject("TJ_DB", &[]).is_err());
+        assert!(secret_run_subject("TJ_DB", &["a\nb"]).is_err());
+    }
+
+    /// REFUSED, never clipped: the prompt clips at 200, a command is shown whole.
+    #[test]
+    fn a_run_subject_over_the_cap_is_refused_and_at_the_cap_is_whole() {
+        let head = "T run [\"";
+        let tail = "\"]";
+        let room = MAX_SUBJECT_CHARS - head.len() - tail.len();
+        let at_cap = format!("{head}{}{tail}", "a".repeat(room));
+        assert_eq!(at_cap.chars().count(), MAX_SUBJECT_CHARS);
+        assert!(parse_secret_run_subject(&at_cap).is_some());
+        assert!(
+            parse_secret_run_subject(&format!("{head}{}{tail}", "a".repeat(room + 1))).is_none()
+        );
+        assert!(secret_run_subject("T", &[&"a".repeat(room + 1)]).is_err());
+    }
+
+    #[test]
+    fn a_run_request_is_checked_like_the_other_bound_kinds() {
+        let r = |s: &str| Request {
+            kind: KindId::SecretRun,
+            subject: s.into(),
+            summary: String::new(),
+            requester: Requester {
+                role: "secretant".into(),
+                session_id: "s".into(),
+                claude_pid: 1,
+                claude_start_secs: 1,
+                managed: true,
+            },
+            reason: String::new(),
+            allowed_lanes: None,
+        };
+        assert!(r("TJ_DB run [\"psql\",\"-c\",\"select 1\"]")
+            .check_subject()
+            .is_ok());
+        assert!(r("TJ_DB").check_subject().is_err());
+        assert!(r("TJ_DB run [\"psql\"] ").check_subject().is_err());
     }
 
     /// An older reader (three kinds) cannot parse a stored `SecretPlacement`:
