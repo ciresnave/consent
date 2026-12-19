@@ -2395,3 +2395,15 @@ fn a_chrono_era_audit_line_and_attempt_still_load() {
     let l: AuditLine = serde_json::from_str(line).expect("old audit line must load");
     assert_eq!(l.event, "granted");
 }
+
+#[test]
+fn a_run_subject_folds_the_name_but_compares_the_argv_exactly() {
+    assert_ne!(
+        normal_subject(r#"T run ["rm","/Tmp"]"#),
+        normal_subject(r#"T run ["rm","/tmp"]"#)
+    );
+    assert_eq!(
+        normal_subject(r#"TOKEN run ["rm","/tmp"]"#),
+        normal_subject(r#"token run ["rm","/tmp"]"#)
+    );
+}

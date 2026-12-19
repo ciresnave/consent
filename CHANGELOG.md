@@ -3,6 +3,11 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## 0.20.0 (**BREAKING**: `KindId::SecretRun` added, `KindId::ALL` goes from 4 to 5 kinds; 2026-12-19; number proposed by the lane, pm-assist allocates)
+
+- **user-request: a fifth request kind, `KindId::SecretRun`** (secretant's `run_with_secret`; pm-platform TASK). One use, this requester only. The question shows the COMMAND: the subject is `NAME run ["cmd","arg"...]`, the full argv as compact JSON, shown whole (over 200 characters is refused, never clipped). Per call, no pre-approved argv. New `secret_run_subject` / `parse_secret_run_subject`; `normal_subject` folds the NAME but compares the argv exactly. Code that matches `KindId` exhaustively or counts `ALL` must handle it. No secretant wiring here.
+- Lockfile: `serde` / `serde_json` refreshed.
+
 ## 0.19.4 (2026-12-17 (allocated by pm-assist; CI only))
 
 - CI: the `deny` job's cargo-deny action is repinned to the composite action's fixed defaults (`--all-features`, the Docker action's argument order).
