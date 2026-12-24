@@ -22,7 +22,7 @@ fido2 = ["user-request/fido2"]
 
 # Unix: hidden input for `vault set` (termios).
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = "0.2.192"
 
 # Windows-only: DPAPI and the console. Windows Hello moved to user-request.
 [target.'cfg(windows)'.dependencies]
