@@ -3,7 +3,7 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
-## Unreleased (number allocated by pm-assist)
+## 0.20.1 - 2026-12-25 (allocated by pm-assist; dependency patches, not breaking)
 
 - Dependencies: `jiff` 1.1.1, `libc` 0.2.192 (lock and manifest requirement).
 
