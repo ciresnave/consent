@@ -68,6 +68,8 @@ is the code broken on purpose; the table at the end lists the security breaks ru
 
 ## Hand breaks, 2026-12-25: 23 run, 23 red, 0 survived
 
+Rerun at `4f6e588` with the same result.
+
 Run after a green `cargo test --workspace` on the same code (Windows). Each break was applied alone and
 the file restored after it.
 
