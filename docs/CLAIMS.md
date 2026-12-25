@@ -29,7 +29,7 @@ went red; **none has been run yet** (build queue full, 2026-12-25).
 | Changing the vault needs approval (`set`, `remove`) | `only_an_approval_lets_the_vault_change`; that both commands call it is untested |
 | `vault allow` is refused for a lane or any `claude` | `only_a_person_outside_claude_may_change_lanes`; that `allow_cmd` calls it is untested |
 | Vault at rest: DPAPI with this tool's entropy; Linux keyfile tier | `a_round_trip_works_and_another_entropy_cannot_read_it` (user-request); `the_kek_is_mode_0600_and_a_loose_one_is_refused` |
-| Vault directory per platform | `linux_uses_xdg_then_home_and_ignores_a_relative_xdg` and the test above it in `with-secret/src/platform.rs` |
+| Vault directory per platform | `linux_uses_xdg_then_home_and_ignores_a_relative_xdg`, `windows_keeps_localappdata` (`with-secret/src/platform.rs`) |
 | Linux approval is physical presence, else `Unavailable` | `nothing_available_or_configured_is_unavailable_never_approved`, `approved_only_when_a_provider_verified` |
 | Hidden input for `vault set` | untested (needs a console) |
 | No terminal `y/n` anywhere | `no_approval_channel_reads_a_terminal` and its `control_*` tests |
