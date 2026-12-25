@@ -1073,4 +1073,29 @@ mod tests {
         assert!(r("TOKEN").check_subject().is_err());
         assert!(r("TOKEN -> /a/../b").check_subject().is_err());
     }
+
+    #[test]
+    fn a_path_needs_a_drive_letter_a_colon_and_a_backslash() {
+        assert!(plain_path("C:\\x"), "control");
+        for bad in ["1:\\x", "ab\\c", "C;\\x"] {
+            assert!(!plain_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_duration_is_described_with_its_minutes() {
+        let text = Grant::For { secs: 3723 }.describe(utc(2026, 10, 7, 12, 0));
+        assert!(text.contains("1h 02m 03s"), "{text}");
+    }
+
+    #[test]
+    fn an_end_exactly_at_local_midnight_is_not_longer_than_today() {
+        let now = utc(2026, 10, 7, 12, 0);
+        let midnight = next_local_midnight(&now.to_zoned_datetime(TimeZone::system()));
+        let loud = "LONGER THAN TODAY";
+        assert!(!Grant::Until(midnight).describe(now).contains(loud));
+        assert!(Grant::Until(midnight + secs(1))
+            .describe(now)
+            .contains(loud));
+    }
 }

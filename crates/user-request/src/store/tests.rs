@@ -2407,3 +2407,161 @@ fn a_run_subject_folds_the_name_but_compares_the_argv_exactly() {
         normal_subject(r#"token run ["rm","/tmp"]"#)
     );
 }
+
+// -- survivors of the 2026-12-25 mutation run -------------------------------
+
+#[test]
+fn a_protector_without_tiers_names_none() {
+    assert_eq!(Xor(7).tier(b"blob"), None);
+}
+
+/// A directory in the file's place is a read error that is not "not found".
+#[test]
+fn an_unreadable_key_or_key_check_is_a_retry() {
+    for name in ["store.key", "store.key.check"] {
+        let d = tempdir().unwrap();
+        drop(open(d.path()));
+        std::fs::remove_file(d.path().join(name)).unwrap();
+        std::fs::create_dir(d.path().join(name)).unwrap();
+        let err = Store::open(d.path(), &Xor(7), Some(d.path().join("head.copy")))
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("cannot be read right now"), "{name}: {err}");
+    }
+}
+
+#[test]
+fn a_missing_key_check_with_one_bad_file_trusts_no_key() {
+    for name in ["grants.json", "attempts.json"] {
+        let d = tempdir().unwrap();
+        drop(open(d.path()));
+        std::fs::write(d.path().join(name), "junk").unwrap();
+        std::fs::remove_file(d.path().join("store.key.check")).unwrap();
+        let s = open(d.path());
+        assert!(matches!(s.untrusted(), Some(Untrusted::Key(_))), "{name}");
+        assert!(!d.path().join("store.key.check").exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_missing_key_check_with_one_good_file_keeps_the_key() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    add(
+        &mut s,
+        approval(KindId::Secret, "DB", &who("o", "s"), Some(mins(60))),
+    );
+    drop(s);
+    std::fs::remove_file(d.path().join("attempts.json")).unwrap();
+    std::fs::remove_file(d.path().join("store.key.check")).unwrap();
+    let s = open(d.path());
+    assert!(matches!(s.untrusted(), Some(Untrusted::Files(_))));
+}
+
+#[test]
+fn a_finding_on_record_is_not_recorded_again() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    add(
+        &mut s,
+        approval(KindId::Secret, "DB", &who("o", "s"), Some(mins(60))),
+    );
+    assert!(s.files_set_aside().is_empty());
+    drop(s);
+    std::fs::write(d.path().join("grants.json"), "junk").unwrap();
+    let s = open(d.path());
+    assert_eq!(s.files_set_aside().len(), 1);
+    assert!(s.files_set_aside()[0].contains("grants.json"));
+    drop(s);
+    let log = audit_text(d.path());
+    let s = open(d.path());
+    assert!(
+        matches!(s.untrusted(), Some(Untrusted::Files(w)) if w.contains("; not repaired since")),
+        "{:?}",
+        s.untrusted()
+    );
+    drop(s);
+    assert_eq!(audit_text(d.path()), log);
+}
+
+#[test]
+fn revoked_lists_the_revoked_ids_and_a_matching_revocation_counts_them() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    let a = who("o", "s");
+    let one = add(&mut s, approval(KindId::Secret, "A", &a, Some(mins(60))));
+    let two = add(&mut s, approval(KindId::Secret, "B", &a, Some(mins(60))));
+    assert!(s.revoked().is_empty());
+    assert_eq!(s.revoke_matching(KindId::Secret, None).unwrap(), 2);
+    assert_eq!(s.revoked(), &BTreeSet::from([one, two]));
+}
+
+/// Exactly 24 hours old is dropped by a save.
+#[test]
+fn a_save_drops_what_is_a_day_old() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    let day = t0() + SignedDuration::from_hours(24);
+    let later = t0() + SignedDuration::from_secs(1);
+    for (id, at) in [("old", t0()), ("new", later)] {
+        s.ended.insert(id.into(), at);
+        s.attempts.push(Attempt {
+            id: id.into(),
+            at,
+            requester: who("o", "s"),
+            kind: KindId::Secret,
+            subject: "DB".into(),
+            outcome: Ended::Denied,
+            pending: None,
+        });
+    }
+    s.save(day).unwrap();
+    drop(s);
+    let s = open(d.path());
+    assert_eq!(s.ended.keys().collect::<Vec<_>>(), ["new"]);
+    let ids: Vec<&str> = s.attempts().iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["new"]);
+}
+
+#[test]
+fn the_granted_line_says_one_use_or_forever() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    let a = who("o", "s");
+    add(
+        &mut s,
+        approval(KindId::RestorePlan, "plan 1f0e9d8c", &a, None),
+    );
+    assert!(audit_text(d.path()).contains("expires=ONE-USE"));
+    add(
+        &mut s,
+        approval(KindId::LaneDialogBypass, &lane_subject("d"), &a, None),
+    );
+    assert!(audit_text(d.path()).contains("expires=FOREVER"));
+}
+
+#[test]
+fn a_one_use_approval_does_not_count_for_another_subject_or_kind() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    add(
+        &mut s,
+        approval(KindId::RestorePlan, "plan aaaa", &who("o", "s"), None),
+    );
+    assert!(
+        s.has_unspent(KindId::RestorePlan, "plan aaaa", t0()),
+        "control"
+    );
+    assert!(!s.has_unspent(KindId::RestorePlan, "plan bbbb", t0()));
+    assert!(!s.has_unspent(KindId::Secret, "plan aaaa", t0()));
+}
+
+#[test]
+fn revoke_all_records_the_pending_prompt_it_ended() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    let r = reserve(&mut s, &who("o", "s"), "DB", t0());
+    s.revoke_all_at(t0()).unwrap();
+    let want = format!("pending-ended={} ", r.attempt_id);
+    assert!(audit_text(d.path()).contains(&want));
+}
