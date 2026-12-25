@@ -1,8 +1,9 @@
 # README claims census
 
 Each claim in the three READMEs with the test that covers it, or `untested`. Short names are test
-function names. "Hand break" means the code was broken on purpose and the named test went red; **none
-has been run yet** (build queue full, 2026-12-25).
+function names. Every row is **read, not run**: the body of each cited test was read on 2026-12-25 to
+confirm it asserts the claim. "Hand break" means the code was broken on purpose and the named test
+went red; **none has been run yet** (build queue full, 2026-12-25).
 
 ## `README.md`
 
@@ -28,7 +29,7 @@ has been run yet** (build queue full, 2026-12-25).
 | Changing the vault needs approval (`set`, `remove`) | `only_an_approval_lets_the_vault_change`; that both commands call it is untested |
 | `vault allow` is refused for a lane or any `claude` | `only_a_person_outside_claude_may_change_lanes`; that `allow_cmd` calls it is untested |
 | Vault at rest: DPAPI with this tool's entropy; Linux keyfile tier | `a_round_trip_works_and_another_entropy_cannot_read_it` (user-request); `the_kek_is_mode_0600_and_a_loose_one_is_refused` |
-| Vault directory per platform | untested |
+| Vault directory per platform | `linux_uses_xdg_then_home_and_ignores_a_relative_xdg` and the test above it in `with-secret/src/platform.rs` |
 | Linux approval is physical presence, else `Unavailable` | `nothing_available_or_configured_is_unavailable_never_approved`, `approved_only_when_a_provider_verified` |
 | Hidden input for `vault set` | untested (needs a console) |
 | No terminal `y/n` anywhere | `no_approval_channel_reads_a_terminal` and its `control_*` tests |
@@ -46,13 +47,13 @@ has been run yet** (build queue full, 2026-12-25).
 | One-use kinds are spent once, before the action | `a_restore_approval_is_spent_by_its_first_use`, `two_openers_racing_for_one_use_approval_spend_it_exactly_once`; "before the action" is the consumer's job, untested here |
 | Placement and run subjects are parsed strictly | `a_placement_subject_is_name_arrow_absolute_path_and_nothing_else`, `a_run_subject_shows_the_whole_argv_and_has_one_spelling` |
 | Placement target is re-checked on disk | `a_symlinked_target_or_parent_is_refused`, `a_junctioned_parent_is_refused`, `a_different_case_spelling_is_refused`, `an_existing_target_granted_to_everyone_is_refused` |
-| Prompt: who, what, duration, lanes, reason; reason cannot forge a line | `the_prompt_is_exactly_who_what_and_how_long`, `a_reason_cannot_reach_the_vouched_lines`, `invisible_fillers_and_padding_cannot_fake_absence_or_a_line` |
+| Prompt: who, what, duration, lanes, reason; reason cannot forge a line | `the_prompt_is_exactly_who_what_and_how_long`, `allowed_lanes_sit_after_duration_and_before_the_reason`, `a_reason_cannot_reach_the_vouched_lines`, `invisible_fillers_and_padding_cannot_fake_absence_or_a_line` |
 | Who and duration are never clipped | `a_long_subject_is_clipped_and_the_duration_never_is`, `an_over_long_role_is_refused_without_asking_never_clipped` |
 | Forever and past-midnight are loud | `a_forever_prompt_says_so_loudly`, `an_end_after_today_is_described_loudly` |
 | Cancel denies and starts a 10 minute cooldown; timeout too | `after_a_denial_the_same_role_and_subject_cool_down`, `a_timeout_cools_down_too_but_an_approval_does_not` |
 | 6 per role and 20 in all per hour; pending prompts count | `a_role_is_capped_per_rolling_hour_and_alerted_once`, `the_person_is_capped_across_every_role`, `pending_prompts_count_toward_the_cap` |
 | A prompt resolves once, within 15 minutes, for what was reserved | `an_attempt_is_resolved_once`, `an_approval_must_match_its_reservation_and_becomes_a_grant`, `an_old_reservation_cannot_be_resolved` |
-| `revoke --all` and `repair` end pending prompts | `repair_and_revoke_all_end_pending_reservations`, `a_revocation_while_the_person_decides_wins` |
+| `revoke --all` and `repair` end pending prompts | `repair_and_revoke_all_end_pending_reservations`, `a_revocation_while_the_person_decides_wins`; the hour of refusals after `repair`: `a_repair_after_a_lost_key_starts_over_with_the_gate_closed` |
 | Ended or early-clock approvals grant nothing | `an_approval_that_ended_before_it_was_recorded_grants_nothing`, `a_grant_is_not_honoured_before_it_was_approved` |
 | Alert delivery is not built | untested (a stated gap) |
 | Store lock; key check; missing key fails closed | `the_lock_is_held_for_the_stores_lifetime`, `a_key_that_decrypts_to_the_wrong_bytes_trusts_nothing_and_saves_nothing`, `a_lost_key_is_not_a_fresh_install` |
