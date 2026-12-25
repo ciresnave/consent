@@ -15,7 +15,7 @@ use user_request::channel::HelloChannel;
 use user_request::locate;
 use user_request::request::KindId;
 use user_request::store::{AuditOnly, Store};
-use with_secret::consent::{store_prompt_text, Consent, ConsentOutcome};
+use with_secret::consent::{require_approval, Consent, ConsentOutcome};
 use with_secret::mask::{mask_json, masks_json, HashMask, StreamMasker};
 use with_secret::platform::SelectedProtector;
 use with_secret::run::{authorize, parse_run, Approver, DEFAULT_WAIT};
@@ -187,20 +187,6 @@ fn pump_masked(mut src: impl Read, mut dst: impl Write, name: &str, value: &str)
 
 fn require_hello(action: &str, name: &str) -> Result<(), String> {
     require_approval(&user_request::platform::platform_consent(), action, name)
-}
-
-/// Only an explicit approval lets the vault change.
-fn require_approval(consent: &impl Consent, action: &str, name: &str) -> Result<(), String> {
-    // bound to the action and the secret's name, so a provider that signs
-    // (a security key) signs this ask and no other
-    let binding = user_request::channel::binding_for(
-        "with-secret.v1.binding",
-        &[action.as_bytes(), name.as_bytes()],
-    );
-    match consent.ask_bound(&store_prompt_text(action, name), &binding, DEFAULT_WAIT) {
-        ConsentOutcome::Approved => Ok(()),
-        other => Err(format!("not {action}d: {other:?}")),
-    }
 }
 
 /// `with-secret revoke NAME | --all`: ends secrets' approvals now, for
@@ -572,26 +558,6 @@ fn hook(kind: Option<&str>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    struct Answers(fn() -> ConsentOutcome);
-    impl Consent for Answers {
-        fn ask(&self, _: &str, _: Duration) -> ConsentOutcome {
-            (self.0)()
-        }
-    }
-
-    #[test]
-    fn only_an_approval_lets_the_vault_change() {
-        assert!(require_approval(&Answers(|| ConsentOutcome::Approved), "store", "A_B").is_ok());
-        for no in [
-            || ConsentOutcome::Denied,
-            || ConsentOutcome::TimedOut,
-            || ConsentOutcome::Unavailable("none".into()),
-        ] {
-            assert!(require_approval(&Answers(no), "remove", "A_B").is_err());
-        }
-    }
 
     fn requester(role: &str, managed: bool) -> identity::Requester {
         identity::Requester {

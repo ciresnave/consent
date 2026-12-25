@@ -1,9 +1,8 @@
 # README claims census
 
 Each claim in the three READMEs with the test that covers it, or `untested`. Short names are test
-function names. Every row is **read, not run**: the body of each cited test was read on 2026-12-25 to
-confirm it asserts the claim. "Hand break" means the code was broken on purpose and the named test
-went red; **none has been run yet** (build queue full, 2026-12-25).
+function names. Every cited test was read on 2026-12-25 to confirm it asserts its claim. A "hand break"
+is the code broken on purpose; the table at the end lists the security breaks run that day.
 
 ## `README.md`
 
@@ -66,3 +65,34 @@ went red; **none has been run yet** (build queue full, 2026-12-25).
 | Pending caps and duplicates | `a_role_cannot_fill_the_store_with_requests_that_never_expire` (per role; the 100 total is untested), `submitting_the_same_request_twice_keeps_one` |
 | CLI: list, revoke, repair, verify; read-only commands create nothing | the tests in `tests/cli.rs`, e.g. `read_only_commands_never_create_a_store` |
 | `Approval` can be forged inside a process; same-user process can forge | untested (stated limits) |
+
+## Hand breaks, 2026-12-25: 23 run, 23 red, 0 survived
+
+Run after a green `cargo test --workspace` on the same code (Windows). Each break was applied alone and
+the file restored after it.
+
+| Break | Tests red | One of them |
+|---|---|---|
+| known-bad: lane allow-list ignored | 3 | `a_role_not_on_the_list_is_refused_before_any_prompt` |
+| env-dump command not refused | 2 | `a_dump_child_is_refused_before_the_store_or_consent` |
+| gate refusal ignored (may_ask error) | 18 | `a_chain_reset_mid_session_untrusts_at_once` |
+| untrusted store honours grants | 9 | `a_chain_reset_mid_session_untrusts_at_once` |
+| grant honoured before approval time | 1 | `a_grant_is_not_honoured_before_it_was_approved` |
+| grant of one requester covers any | 1 | `a_grant_is_found_by_kind_subject_and_scope_until_it_expires` |
+| revoked grant stays active | 16 | `a_restore_approval_is_spent_by_its_first_use` |
+| approval need not match reservation | 1 | `an_approval_must_match_its_reservation_and_becomes_a_grant` |
+| approval time outside reservation | 2 | `an_approval_dated_outside_its_reservation_is_refused` |
+| ended approval still granted | 1 | `an_approval_that_ended_before_it_was_recorded_grants_nothing` |
+| reservation never expires | 1 | `an_old_reservation_cannot_be_resolved` |
+| one-use approval not spent | 3 | `a_restore_approval_is_spent_by_its_first_use` |
+| no denial cooldown | 5 | `cancel_refuses_and_closes_the_request` |
+| no per-role cap | 3 | `a_role_is_capped_per_rolling_hour_and_alerted_once` |
+| no person-wide cap | 1 | `the_person_is_capped_across_every_role` |
+| altered pending request answered | 2 | `an_altered_pending_request_fails_closed` |
+| changed bound_hash not voided | 2 | `a_changed_plan_voids_the_restore_request_unasked` |
+| channel: over-max grant asked | 2 | `a_grant_over_the_kinds_maximum_is_refused_without_asking` |
+| channel: grant ended while deciding accepted | 1 | `a_grant_that_ends_while_the_person_decides_is_refused` |
+| channel: denial becomes timeout | 3 | `every_other_answer_maps_through` |
+| vault set/remove need no approval | 1 | `only_an_approval_lets_the_vault_change` |
+| a lane may run vault allow | 1 | `only_a_person_outside_claude_may_change_lanes` |
+| child output not masked | 1 | `a_childs_output_is_masked_even_split_across_reads` |
