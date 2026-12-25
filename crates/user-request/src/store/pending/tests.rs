@@ -953,3 +953,103 @@ fn two_openers_racing_for_one_use_approval_spend_it_exactly_once() {
         .find(KindId::RestorePlan, &subject, &who("agentlife"))
         .is_none());
 }
+
+#[test]
+fn the_public_submit_and_withdraw_say_what_happened() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    let id = s
+        .submit(&req("overmind", "TJ_DB"), &hour(), "plan-1")
+        .unwrap();
+    assert_eq!(s.pending()[0].id, id);
+    assert!(s.withdraw(&id).unwrap());
+    assert!(!s.withdraw(&id).unwrap());
+}
+
+#[test]
+fn the_longest_role_and_bound_hash_are_accepted() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    let role = "r".repeat(MAX_ROLE_CHARS);
+    let hash = "h".repeat(MAX_BOUND_HASH_CHARS);
+    s.submit_at(&req(&role, "TJ_DB"), &hour(), &hash, t0())
+        .unwrap();
+    let long = format!("{role}r");
+    assert!(s
+        .submit_at(&req(&long, "TJ_DB"), &hour(), &hash, t0())
+        .is_err());
+}
+
+#[test]
+fn an_until_approval_must_end_when_asked() {
+    let asked = Grant::Until(mins(60));
+    let ap = |end: Timestamp| Approval {
+        kind: KindId::Secret,
+        subject: "TJ_DB".into(),
+        requester: who("o"),
+        approved_at: t0(),
+        expires_at: Some(end),
+    };
+    assert!(is_what_was_requested(&asked, &ap(mins(60)), t0()));
+    assert!(!is_what_was_requested(&asked, &ap(mins(61)), t0()));
+}
+
+#[test]
+fn a_submit_that_was_not_recorded_keeps_the_earlier_requests_only() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    let first = s
+        .submit_at(&req("o", "A"), &hour(), "plan-1", t0())
+        .unwrap();
+    let log = d.path().join("audit.jsonl");
+    std::fs::remove_file(&log).unwrap();
+    std::fs::create_dir(&log).unwrap();
+    assert!(s
+        .submit_at(&req("o", "B"), &hour(), "plan-2", t0())
+        .is_err());
+    let ids: Vec<&str> = s.pending().iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, [first.as_str()]);
+}
+
+/// A reservation exactly as old as its life no longer blocks a new one.
+#[test]
+fn an_expired_reservation_does_not_block_the_next() {
+    let d = tempdir().unwrap();
+    let id = submit(d.path(), "o", "TJ_DB", "plan-1");
+    let mut s = open(d.path());
+    s.begin_answer_at(&id, "plan-1", t0(), &AuditOnly).unwrap();
+    let end = t0() + RESERVATION_TTL;
+    let before = end - SignedDuration::from_secs(1);
+    assert!(s
+        .begin_answer_at(&id, "plan-1", before, &AuditOnly)
+        .is_err());
+    s.begin_answer_at(&id, "plan-1", end, &AuditOnly).unwrap();
+}
+
+#[test]
+fn withdrawing_ends_only_that_requests_open_prompt() {
+    let d = tempdir().unwrap();
+    let one = submit(d.path(), "o", "A", "plan-1");
+    let two = submit(d.path(), "o", "B", "plan-2");
+    let mut s = open(d.path());
+    let first = s.begin_answer_at(&one, "plan-1", t0(), &AuditOnly).unwrap();
+    s.resolve_at(
+        &first.reservation,
+        &crate::channel::Outcome::TimedOut,
+        t0(),
+        &AuditOnly,
+    )
+    .unwrap();
+    s.begin_answer_at(&one, "plan-1", mins(11), &AuditOnly)
+        .unwrap();
+    s.begin_answer_at(&two, "plan-2", mins(11), &AuditOnly)
+        .unwrap();
+    s.withdraw_at(&one, mins(12)).unwrap();
+    let ended: Vec<Ended> = s
+        .attempts()
+        .iter()
+        .filter(|a| a.pending.is_some())
+        .map(|a| a.outcome)
+        .collect();
+    assert_eq!(ended, [Ended::TimedOut, Ended::NotAsked, Ended::Pending]);
+}

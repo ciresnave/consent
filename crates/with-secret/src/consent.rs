@@ -55,4 +55,10 @@ mod tests {
             assert!(require_approval(&Answers(no), "remove", "A_B").is_err());
         }
     }
+
+    #[test]
+    fn the_vault_prompt_names_the_action_and_the_secret() {
+        let text = store_prompt_text("remove", "A_B");
+        assert!(text.contains("remove secret A_B"), "{text}");
+    }
 }

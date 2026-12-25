@@ -2471,7 +2471,7 @@ fn a_finding_on_record_is_not_recorded_again() {
     std::fs::write(d.path().join("grants.json"), "junk").unwrap();
     let s = open(d.path());
     assert_eq!(s.files_set_aside().len(), 1);
-    assert!(s.files_set_aside()[0].contains("grants.json"));
+    assert!(s.files_set_aside()[0].contains("grants.rejected-"));
     drop(s);
     let log = audit_text(d.path());
     let s = open(d.path());
@@ -2564,4 +2564,117 @@ fn revoke_all_records_the_pending_prompt_it_ended() {
     s.revoke_all_at(t0()).unwrap();
     let want = format!("pending-ended={} ", r.attempt_id);
     assert!(audit_text(d.path()).contains(&want));
+}
+
+/// Exactly an hour old is outside the hour.
+#[test]
+fn a_refusal_an_hour_old_no_longer_counts() {
+    for (third, alerted) in [(mins(59), true), (mins(60), false)] {
+        let d = tempdir().unwrap();
+        let a = who("o", "s");
+        let alerts = Alerts::default();
+        let mut s = open(d.path());
+        for (subject, at) in [("A", t0()), ("B", t0()), ("C", third)] {
+            let r = s
+                .may_ask_at(&a, KindId::Secret, subject, at, &alerts)
+                .unwrap();
+            s.resolve_at(&r, &Outcome::Denied, at, &alerts).unwrap();
+        }
+        let got = alerts.0.borrow().iter().any(|w| w.contains("3 times"));
+        assert_eq!(got, alerted, "{third}");
+    }
+}
+
+#[test]
+fn an_alert_an_hour_old_no_longer_silences_the_next() {
+    let d = tempdir().unwrap();
+    let alerts = Alerts::default();
+    let mut s = open(d.path());
+    for (at, total) in [(t0(), 1), (mins(59), 1), (mins(60), 2)] {
+        s.alert_once("o", "cap", "w", at, &alerts).unwrap();
+        assert_eq!(alerts.0.borrow().len(), total, "{at}");
+    }
+}
+
+#[test]
+fn a_chain_reset_adds_no_blank_line_and_counts_from_itself() {
+    let d = tempdir().unwrap();
+    let mut s = open(d.path());
+    add(
+        &mut s,
+        approval(KindId::Secret, "DB", &who("o", "s"), Some(mins(60))),
+    );
+    let log = d.path().join("audit.jsonl");
+    std::fs::write(&log, audit_text(d.path()) + "junk\n").unwrap();
+    s.repair_at(t0(), &Xor(7)).unwrap();
+    assert!(audit_text(d.path()).contains("chain-reset"), "control");
+    assert!(!audit_text(d.path()).contains("\n\n"));
+    let report = s.verify_audit().unwrap();
+    assert!(report.checked < report.lines, "{report:?}");
+}
+
+#[test]
+fn an_unreadable_audit_log_is_not_an_empty_one() {
+    let d = tempdir().unwrap();
+    let s = open(d.path());
+    let log = d.path().join("audit.jsonl");
+    let _ = std::fs::remove_file(&log);
+    std::fs::create_dir(&log).unwrap();
+    let err = s.verify_audit().map(|_| ()).unwrap_err();
+    assert!(err.contains("cannot be read"), "{err}");
+}
+
+fn line(prev: &str, event: &str) -> String {
+    let l = AuditLine {
+        prev: prev.into(),
+        at: t0(),
+        event: event.into(),
+        detail: String::new(),
+    };
+    serde_json::to_string(&l).unwrap() + "\n"
+}
+
+/// Only a `chain-reset` line may start the chain with another `prev`.
+#[test]
+fn only_a_reset_may_start_the_chain_elsewhere() {
+    let d = tempdir().unwrap();
+    let s = Store::open(d.path(), &Xor(7), None).unwrap();
+    let log = d.path().join("audit.jsonl");
+    std::fs::write(&log, line("bad", "granted")).unwrap();
+    assert!(s.check_chain().is_err());
+    std::fs::write(&log, line("bad", "chain-reset")).unwrap();
+    assert!(s.check_chain().is_ok());
+}
+
+#[test]
+fn a_reset_just_before_its_repair_is_acknowledged() {
+    let d = tempdir().unwrap();
+    let s = Store::open(d.path(), &Xor(7), None).unwrap();
+    let reset = line(GENESIS, "chain-reset");
+    let repaired = line(&sha(reset.trim_end().as_bytes()), "repaired");
+    std::fs::write(d.path().join("audit.jsonl"), reset + &repaired).unwrap();
+    assert_eq!(s.verify_audit().unwrap().repaired_resets, 1);
+}
+
+#[test]
+fn a_finding_before_the_repair_is_not_on_record() {
+    let log = line("x", "untrusted") + &line("x", "repaired");
+    assert_eq!(unrepaired_finding(&log), None);
+    let log = line("x", "repaired") + &line("x", "untrusted");
+    assert!(unrepaired_finding(&log).is_some(), "control");
+}
+
+#[test]
+fn a_lagging_head_copy_is_bounded_by_distance_not_length() {
+    let hashes: Vec<String> = (0..40).map(|i| format!("h{i}")).collect();
+    assert!(lags_by_a_few("39 h38", &hashes));
+    assert!(lags_by_a_few("8 h7", &hashes), "32 behind");
+    assert!(!lags_by_a_few("7 h6", &hashes), "33 behind");
+    assert!(!lags_by_a_few("0 h0", &hashes));
+}
+
+#[test]
+fn an_append_that_can_never_open_gives_up() {
+    let d = tempdir().unwrap();
+    assert!(append(d.path(), "x").is_err());
 }

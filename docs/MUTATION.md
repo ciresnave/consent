@@ -1,28 +1,45 @@
 # Mutation record
 
-## 2026-12-25: listed, not run
+## 2026-12-25: run at `28edce9`
 
-`cargo mutants --list --workspace` (cargo-mutants 27.1.0, at `ea26f07` plus this branch) over the
-approval and with-secret paths lists **738** mutants. No mutant has been run: the build queue was full.
+`cargo mutants` 27.1.0 on Windows over the approval and with-secret paths, one job, submitted once
+through the build slot. The unmutated baseline was green before any mutant ran. The known-bad check
+is hand break 0 in [`CLAIMS.md`](CLAIMS.md) (the lane allow-list), red on the same code.
 
-| File | Mutants |
-|---|---|
-| `user-request/src/store.rs` | 407 |
-| `user-request/src/request.rs` | 130 |
-| `user-request/src/store/pending.rs` | 74 |
-| `with-secret/src/main.rs` | 67 |
-| `with-secret/src/run.rs` | 29 |
-| `user-request/src/channel.rs` | 27 |
-| `user-request/src/presence.rs` | 4 |
+| Listed | Caught | Missed | Unviable | Timeouts |
+|---|---|---|---|---|
+| 740 | 579 | 106 | 52 | 3 |
 
-The 23 hand breaks in [`CLAIMS.md`](CLAIMS.md) have run (all red). Order when the queue allows: `run.rs`, `channel.rs`, `pending.rs`, `store.rs`, `request.rs`. A
-timeout stays unconfirmed until rerun alone.
+579 + 106 + 52 + 3 = 740.
 
-## Command for the run (not yet run)
+The 3 timeouts are **unconfirmed** (not rerun alone): two mutants of the retry loop in `read_retry`
+(`store.rs:1858`) and one in `write_atomic` (`store.rs:1978`).
 
-After the approval check moved to `with-secret/src/consent.rs` the old list counted 737; that file is
-added so the moved check is mutated too, giving 740.
+Later commits, not in that run: `917b551` and the commits after it, which add tests for the survivors.
 
+## The 106 missed
+
+| Group | Mutants | Where |
+|---|---|---|
+| A test was added after the run | 64 | `store.rs`, `pending.rs`, `request.rs`, `channel.rs`, `consent.rs`, `run.rs` |
+| Looks equivalent (by reading, not proven) | 10 | listed below |
+| No test: the mutant waits forever | 1 | `store.rs:1756:27`, the lock's deadline guard |
+| No test: needs a console, Windows Hello or the vault | 31 | `with-secret/src/main.rs` |
+
+⚠️ Among the 31 in `main.rs`: replacing `require_hello` with `Ok(())` survives, so **no test shows
+that `vault set` and `vault remove` ask for approval**. `require_approval` itself is tested; the call
+from `main.rs` to it is not.
+
+Looks equivalent:
+
+- `request.rs:211:20` `>` to `>=`: a bare `C:\` is refused either way.
+- `store.rs:80` `tier` to `None`: what the default returns.
+- `store.rs:1569` head-copy guard to `false`: the lag check below accepts a lag of 0.
+- `store.rs:1622` and `1665` `+` to `*`: the line that is no longer skipped matches nothing.
+- `store.rs:1748` `0x1 | 0x2` to `^`: the same value.
+- `store.rs:1756:42`, `1858:82`, `1954:38`, `1978:38` `<` to `<=` on a clock instant.
+
+## Command
 
 ```sh
 F="-f crates/with-secret/src/run.rs -f crates/with-secret/src/main.rs -f crates/with-secret/src/consent.rs \
@@ -31,10 +48,10 @@ F="-f crates/with-secret/src/run.rs -f crates/with-secret/src/main.rs -f crates/
    -f crates/user-request/src/presence.rs"
 N=$(cargo mutants --workspace $F --list | wc -l); echo "mutants: $N"; test "$N" -gt 0 || exit 1
 python C:/Projects/tools/build-slot.py -- cargo mutants --workspace $F \
-  --copy-vcs true --timeout 300 -o ../consent-mutants
+  --copy-vcs true --timeout 300 --jobs 1 -o ../consent-mutants
 ```
 
 - `--copy-vcs true`: `no_approval_channel_reads_a_terminal` runs `git ls-files`, so the copy needs `.git`.
 - The unmutated baseline runs first (the default) and stops the run if it is red.
 - Each timeout is rerun alone (`--re` with its name) before it is counted as caught.
-- `-o` keeps results outside the tree; `--iterate` resumes after an interruption.
+- `-o` keeps results outside the tree. Adding `--iterate` reruns only what was not caught before.
