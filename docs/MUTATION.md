@@ -39,6 +39,27 @@ Looks equivalent:
 - `store.rs:1748` `0x1 | 0x2` to `^`: the same value.
 - `store.rs:1756:42`, `1858:82`, `1954:38`, `1978:38` `<` to `<=` on a clock instant.
 
+## Rerun of the survivors, sources at `be6ce41`
+
+`--iterate` over the 109 not caught before (106 missed, 3 timeouts). Baseline green (46s build, 16s
+test).
+
+| Run | Caught | Missed | Unviable | Timeouts |
+|---|---|---|---|---|
+| 109 | 61 | 44 | 0 | 4 |
+
+61 + 44 + 4 = 109.
+
+The 4 timeouts are detected by hang: retry loops in `read_retry`, `append` and `write_atomic` that no
+longer give up. The unmutated baseline did not hang (16s of tests against a 300s limit).
+
+The 44 missed: the 10 listed as equivalent above, `store.rs:1756:27` (waits forever), 31 in `main.rs`,
+and two more:
+
+- `store.rs:461:23`: reached only if the audit log turns unreadable between the chain check and the
+  read after it. No test.
+- `store.rs:1715:7`: the test's log was too long to reach the condition. Fixed in `5b2769f`.
+
 ## Command
 
 ```sh
