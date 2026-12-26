@@ -15,11 +15,12 @@ use user_request::channel::HelloChannel;
 use user_request::locate;
 use user_request::request::KindId;
 use user_request::store::{AuditOnly, Store};
-use with_secret::consent::{require_approval, Consent, ConsentOutcome};
-use with_secret::mask::{mask_json, masks_json, HashMask, StreamMasker};
+use with_secret::consent::{Consent, ConsentOutcome};
+use with_secret::mask::{mask_json, HashMask, StreamMasker};
 use with_secret::platform::SelectedProtector;
 use with_secret::run::{authorize, parse_run, Approver, DEFAULT_WAIT};
 use with_secret::vault::*;
+use with_secret::vault_ops::{self, NewSecret};
 use with_secret::{allow, audit, dumpcheck, identity, suspect};
 
 fn data_dir() -> Result<PathBuf, String> {
@@ -185,10 +186,6 @@ fn pump_masked(mut src: impl Read, mut dst: impl Write, name: &str, value: &str)
     let _ = dst.flush();
 }
 
-fn require_hello(action: &str, name: &str) -> Result<(), String> {
-    require_approval(&user_request::platform::platform_consent(), action, name)
-}
-
 /// `with-secret revoke NAME | --all`: ends secrets' approvals now, for
 /// every lane, and any prompt for them still awaiting an answer. No Hello:
 /// it only removes privilege. Revocations are tombstones in the
@@ -267,24 +264,16 @@ fn vault_cmd(args: &[String]) -> Result<u8, String> {
             // list actually stored is re-derived below from the vault as it is
             lanes_for_set(opt("--lanes").as_deref(), store.load()?.secrets.get(name))?;
             let value = read_value_from_console()?;
-            validate_value(&value)?;
-            require_hello("store", name)?;
-            let mut vault = store.load()?;
-            let lanes = lanes_for_set(opt("--lanes").as_deref(), vault.secrets.get(name))?;
-            vault.secrets.insert(
-                name.clone(),
-                Secret {
-                    value,
-                    env_var,
-                    access,
-                    created_at: Timestamp::now(),
-                    rotate_by,
-                    lanes,
-                },
-            );
             let env: Vec<(String, String)> = std::env::vars().collect();
-            let suspect = suspect::audit_entry(&vault, name, &env);
-            store.save(&vault, masks_json(&vault)?)?;
+            let secret = NewSecret {
+                value,
+                env_var,
+                access,
+                rotate_by,
+                lanes: opt("--lanes"),
+            };
+            let consent = user_request::platform::platform_consent();
+            let suspect = vault_ops::set(&store, &consent, name, secret, &env)?;
             println!("stored {name}");
             for rule in suspect {
                 eprintln!("warning: {name}: {rule}; is this the right value for this entry? (`with-secret vault check` lists every such entry)");
@@ -294,13 +283,8 @@ fn vault_cmd(args: &[String]) -> Result<u8, String> {
         Some("allow") => allow_cmd(&store, &args[1..]),
         Some("remove") => {
             let name = args.get(1).ok_or("vault remove NAME")?;
-            require_hello("remove", name)?;
-            let mut vault = store.load()?;
-            vault
-                .secrets
-                .remove(name)
-                .ok_or_else(|| format!("no secret named {name}"))?;
-            store.save(&vault, masks_json(&vault)?)?;
+            let consent = user_request::platform::platform_consent();
+            vault_ops::remove(&store, &consent, name)?;
             println!("removed {name}");
             Ok(0)
         }

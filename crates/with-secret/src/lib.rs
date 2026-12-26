@@ -13,3 +13,4 @@ pub mod platform;
 pub mod run;
 pub mod suspect;
 pub mod vault;
+pub mod vault_ops;
