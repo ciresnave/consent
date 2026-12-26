@@ -3,7 +3,7 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
-## Unreleased (not breaking)
+## 0.20.2 - 2026-12-26 (allocated by pm-assist; tests and docs, not breaking)
 
 - README: both crates are on crates.io (it said `with-secret` was not).
 - `docs/CLAIMS.md` (README claims census) and `docs/MUTATION.md`.
