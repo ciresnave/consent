@@ -2671,6 +2671,7 @@ fn a_lagging_head_copy_is_bounded_by_distance_not_length() {
     assert!(lags_by_a_few("8 h7", &hashes), "32 behind");
     assert!(!lags_by_a_few("7 h6", &hashes), "33 behind");
     assert!(!lags_by_a_few("0 h0", &hashes));
+    assert!(!lags_by_a_few("0 h0", &hashes[..3]));
 }
 
 #[test]

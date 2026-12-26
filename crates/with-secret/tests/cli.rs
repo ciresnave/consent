@@ -464,3 +464,70 @@ fn vault_remove_asks_the_platform_provider() {
     assert!(!out.status.success(), "{err}");
     assert!(err.contains("not removed: Unavailable"), "{err}");
 }
+
+/// Only a rotate-by date before today is flagged.
+#[cfg(debug_assertions)]
+#[test]
+fn vault_list_flags_only_a_date_that_has_passed() {
+    use jiff::{tz::TimeZone, Timestamp};
+    use with_secret::mask::masks_json;
+    use with_secret::platform::SelectedProtector;
+    use with_secret::vault::{Access, Secret, Vault, VaultStore};
+    let today = Timestamp::now()
+        .to_zoned_datetime(TimeZone::system())
+        .date();
+    let dir = tempfile::tempdir().unwrap();
+    let mut v = Vault::default();
+    for (name, rotate_by) in [
+        ("PAST", "2000-01-01".parse().unwrap()),
+        ("TODAY", today),
+        ("LATER", "2999-01-01".parse().unwrap()),
+    ] {
+        v.secrets.insert(
+            name.into(),
+            Secret {
+                value: format!("value-of-{name}-123456"),
+                env_var: "X".into(),
+                access: Access::Read,
+                created_at: Timestamp::now(),
+                rotate_by: Some(rotate_by),
+                lanes: vec![],
+            },
+        );
+    }
+    let store = VaultStore {
+        dir: dir.path().into(),
+        protector: SelectedProtector::for_dir(dir.path()),
+    };
+    store.save(&v, masks_json(&v).unwrap()).unwrap();
+    let out = bin()
+        .env("WITH_SECRET_DIR", dir.path())
+        .args(["vault", "list"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let flagged: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("PAST ROTATE-BY"))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(flagged, ["PAST"], "{text}");
+}
+
+/// Good arguments reach the console check, which refuses a pipe.
+#[cfg(debug_assertions)]
+#[test]
+fn vault_set_takes_its_value_from_a_console_only() {
+    for access in ["read", "write"] {
+        let out = bin()
+            .args(["vault", "set", "A_B", "--env", "X", "--lanes", "none"])
+            .args(["--access", access])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{access}: {err}");
+        assert!(err.contains("by a person at a console"), "{access}: {err}");
+    }
+}
