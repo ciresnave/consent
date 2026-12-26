@@ -783,4 +783,16 @@ mod tests {
             .unwrap()
             .contains("Sup3rS3cret"));
     }
+
+    #[test]
+    fn a_reason_of_exactly_the_minimum_is_enough() {
+        let reason = "r".repeat(MIN_REASON_CHARS);
+        let args = ["TJ_DB", "--reason", &reason, "--", "psql"].map(String::from);
+        assert!(parse_run(&args).is_ok());
+    }
+
+    #[test]
+    fn the_local_clock_is_the_real_one() {
+        assert!(now_local().year() >= 2026);
+    }
 }

@@ -16,8 +16,8 @@ after they have. Both are Windows-first: the approval channel that is built toda
 - **`with-secret` stops accidental exposure, not deliberate misuse.** A process that is given a
   secret can print it, and any process running as the same Windows user can decrypt the vault
   (design doc section 3).
-- **`user-request` is published to crates.io (0.11.1); `with-secret` is not.** Nothing here goes to
-  crates.io without the owner's per-crate approval.
+- **Both crates are published to crates.io.** Nothing new goes there without the owner's per-crate
+  approval.
 - The live Windows Hello tests are `#[ignore]`d and need a person at the desktop; CI does not run them.
 
 ## History

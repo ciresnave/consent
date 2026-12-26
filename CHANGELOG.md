@@ -3,6 +3,12 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## 0.20.2 - 2026-12-26 (allocated by pm-assist; tests and docs, not breaking)
+
+- README: both crates are on crates.io (it said `with-secret` was not).
+- `docs/CLAIMS.md` (README claims census) and `docs/MUTATION.md`.
+- with-secret: tests for vault-change approval, the lane refusal on `vault allow`, and output masking.
+
 ## 0.20.1 - 2026-12-25 (allocated by pm-assist; dependency patches, not breaking)
 
 - Dependencies: `jiff` 1.1.1, `libc` 0.2.192 (lock and manifest requirement).

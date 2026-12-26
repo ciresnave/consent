@@ -16,3 +16,49 @@ pub use user_request::consent::{Consent, ConsentOutcome};
 pub fn store_prompt_text(action: &str, secret: &str) -> String {
     format!("with-secret: {action} secret {secret} in the vault?")
 }
+
+/// Only an explicit approval lets the vault change. The ask is bound to the
+/// action and the secret's name, so a provider that signs (a security key)
+/// signs this ask and no other.
+pub fn require_approval(consent: &impl Consent, action: &str, name: &str) -> Result<(), String> {
+    let binding = user_request::channel::binding_for(
+        "with-secret.v1.binding",
+        &[action.as_bytes(), name.as_bytes()],
+    );
+    let text = store_prompt_text(action, name);
+    match consent.ask_bound(&text, &binding, crate::run::DEFAULT_WAIT) {
+        ConsentOutcome::Approved => Ok(()),
+        other => Err(format!("not {action}d: {other:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    struct Answers(fn() -> ConsentOutcome);
+    impl Consent for Answers {
+        fn ask(&self, _: &str, _: Duration) -> ConsentOutcome {
+            (self.0)()
+        }
+    }
+
+    #[test]
+    fn only_an_approval_lets_the_vault_change() {
+        assert!(require_approval(&Answers(|| ConsentOutcome::Approved), "store", "A_B").is_ok());
+        for no in [
+            || ConsentOutcome::Denied,
+            || ConsentOutcome::TimedOut,
+            || ConsentOutcome::Unavailable("none".into()),
+        ] {
+            assert!(require_approval(&Answers(no), "remove", "A_B").is_err());
+        }
+    }
+
+    #[test]
+    fn the_vault_prompt_names_the_action_and_the_secret() {
+        let text = store_prompt_text("remove", "A_B");
+        assert!(text.contains("remove secret A_B"), "{text}");
+    }
+}

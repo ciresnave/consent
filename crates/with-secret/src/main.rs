@@ -15,7 +15,7 @@ use user_request::channel::HelloChannel;
 use user_request::locate;
 use user_request::request::KindId;
 use user_request::store::{AuditOnly, Store};
-use with_secret::consent::{store_prompt_text, Consent, ConsentOutcome};
+use with_secret::consent::{require_approval, Consent, ConsentOutcome};
 use with_secret::mask::{mask_json, masks_json, HashMask, StreamMasker};
 use with_secret::platform::SelectedProtector;
 use with_secret::run::{authorize, parse_run, Approver, DEFAULT_WAIT};
@@ -146,26 +146,10 @@ fn spawn_masked(argv: &[String], name: &str, secret: &Secret) -> Result<u8, Stri
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", argv[0]))?;
-    let pump = |mut src: Box<dyn Read + Send>,
-                mut dst: Box<dyn Write + Send>,
-                value: String,
-                name: String| {
-        std::thread::spawn(move || {
-            let mut m = StreamMasker::new(&[(name.as_str(), value.as_str())]);
-            let mut buf = [0u8; 8192];
-            loop {
-                match src.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let _ = dst.write_all(&m.push(&buf[..n]));
-                        let _ = dst.flush();
-                    }
-                }
-            }
-            let _ = dst.write_all(&m.finish());
-            let _ = dst.flush();
-        })
-    };
+    let pump =
+        |src: Box<dyn Read + Send>, dst: Box<dyn Write + Send>, value: String, name: String| {
+            std::thread::spawn(move || pump_masked(src, dst, &name, &value))
+        };
     let out = pump(
         Box::new(child.stdout.take().unwrap()),
         Box::new(std::io::stdout()),
@@ -184,18 +168,25 @@ fn spawn_masked(argv: &[String], name: &str, secret: &Secret) -> Result<u8, Stri
     Ok(status.code().map(|c| c.clamp(0, 255) as u8).unwrap_or(1))
 }
 
-fn require_hello(action: &str, name: &str) -> Result<(), String> {
-    // bound to the action and the secret's name, so a provider that signs
-    // (a security key) signs this ask and no other
-    let binding = user_request::channel::binding_for(
-        "with-secret.v1.binding",
-        &[action.as_bytes(), name.as_bytes()],
-    );
-    let consent = user_request::platform::platform_consent();
-    match consent.ask_bound(&store_prompt_text(action, name), &binding, DEFAULT_WAIT) {
-        ConsentOutcome::Approved => Ok(()),
-        other => Err(format!("not {action}d: {other:?}")),
+/// Copies `src` to `dst` with `value` masked, until EOF or a read error.
+fn pump_masked(mut src: impl Read, mut dst: impl Write, name: &str, value: &str) {
+    let mut m = StreamMasker::new(&[(name, value)]);
+    let mut buf = [0u8; 8192];
+    loop {
+        match src.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let _ = dst.write_all(&m.push(&buf[..n]));
+                let _ = dst.flush();
+            }
+        }
     }
+    let _ = dst.write_all(&m.finish());
+    let _ = dst.flush();
+}
+
+fn require_hello(action: &str, name: &str) -> Result<(), String> {
+    require_approval(&user_request::platform::platform_consent(), action, name)
 }
 
 /// `with-secret revoke NAME | --all`: ends secrets' approvals now, for
@@ -354,6 +345,17 @@ fn vault_cmd(args: &[String]) -> Result<u8, String> {
     }
 }
 
+/// A lane, or anything under a `claude`, may not change who reads a secret.
+fn may_change_lanes(who: &identity::Requester) -> Result<(), String> {
+    if who.managed || who.role != "outside-claude" {
+        return Err(format!(
+            "vault allow is refused for a lane or any claude ({}): ask the PM, who asks CireSnave",
+            who.role
+        ));
+    }
+    Ok(())
+}
+
 /// `vault allow`: change who may request entries, without the values. A
 /// person at a console only: a lane or any `claude` is refused, and the Hello text
 /// shows every entry (counted past eight) with its new list.
@@ -370,12 +372,7 @@ fn allow_cmd(store: &VaultStore<SelectedProtector>, args: &[String]) -> Result<u
         .map_err(|e| format!("{e:?}"))?;
     let states = identity::load_states(&lane_state::platform::state_dir());
     let who = identity::resolve(&table, std::process::id(), &states)?;
-    if who.managed || who.role != "outside-claude" {
-        return Err(format!(
-            "vault allow is refused for a lane or any claude ({}): ask the PM, who asks CireSnave",
-            who.role
-        ));
-    }
+    may_change_lanes(&who)?;
     let vault = store.load()?;
     let plan = allow::plan(&vault, &changes)?;
     let roles: Vec<String> = states.iter().map(|s| s.role.clone()).collect();
@@ -556,4 +553,54 @@ fn hook(kind: Option<&str>) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn requester(role: &str, managed: bool) -> identity::Requester {
+        identity::Requester {
+            role: role.into(),
+            session_id: "s".into(),
+            claude_pid: 1,
+            claude_start_secs: 1,
+            managed,
+        }
+    }
+
+    #[test]
+    fn only_a_person_outside_claude_may_change_lanes() {
+        assert!(may_change_lanes(&requester("outside-claude", false)).is_ok());
+        assert!(may_change_lanes(&requester("outside-claude", true)).is_err());
+        assert!(may_change_lanes(&requester("humboldt", true)).is_err());
+        assert!(may_change_lanes(&requester("humboldt", false)).is_err());
+    }
+
+    /// Hands out one byte at a time, so the value is split across every read.
+    struct OneByte<'a>(&'a [u8]);
+    impl Read for OneByte<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let Some((first, rest)) = self.0.split_first() else {
+                return Ok(0);
+            };
+            out[0] = *first;
+            self.0 = rest;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn a_childs_output_is_masked_even_split_across_reads() {
+        let mut out = Vec::new();
+        pump_masked(
+            OneByte(b"url=Sup3rS3cretValue done"),
+            &mut out,
+            "TJ_DB",
+            "Sup3rS3cretValue",
+        );
+        let out = String::from_utf8(out).unwrap();
+        assert!(!out.contains("Sup3rS3cret"), "{out}");
+        assert!(out.starts_with("url=") && out.ends_with(" done"), "{out}");
+    }
 }

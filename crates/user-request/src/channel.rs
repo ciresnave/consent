@@ -817,4 +817,33 @@ Reason given: forged"
         let text = prompt_text(&r, &Grant::Forever, t0());
         assert!(!text.contains(&over) && text.contains('…'), "{text}");
     }
+
+    #[test]
+    fn two_bindings_for_the_same_fields_differ() {
+        let a = binding_for("d.v1", &[b"set", b"NAME"]);
+        let b = binding_for("d.v1", &[b"set", b"NAME"]);
+        assert_ne!(a, b);
+        assert_ne!(a, [0; 32]);
+        assert_ne!(a, [1; 32]);
+    }
+
+    #[test]
+    fn a_lane_list_of_exactly_the_cap_is_shown_without_a_count() {
+        let mut r = req(KindId::Secret, "pm", "TJ_DB", "why", true);
+        r.allowed_lanes = Some(vec!["x".repeat(MAX_LANES_CHARS)]);
+        assert!(!prompt_text(&r, &Grant::Forever, t0()).contains("(1 lanes)"));
+        r.allowed_lanes = Some(vec!["x".repeat(MAX_LANES_CHARS + 1)]);
+        assert!(prompt_text(&r, &Grant::Forever, t0()).contains("(1 lanes)"));
+    }
+
+    #[test]
+    fn a_role_of_exactly_the_cap_is_asked_and_one_more_is_not() {
+        for (len, asked) in [(MAX_ROLE_CHARS, 1), (MAX_ROLE_CHARS + 1, 0)] {
+            let ch = channel(|| ConsentOutcome::Denied, Span::ZERO);
+            let mut r = bypass();
+            r.requester.role = "r".repeat(len);
+            ch.present(&r, &Grant::Forever, WAIT);
+            assert_eq!(ch.consent.asked.borrow().len(), asked, "{len}");
+        }
+    }
 }
