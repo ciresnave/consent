@@ -99,6 +99,19 @@ The 28 missed, each with its reason:
 | `store.rs:1756:42` `<` to `<=` | Differs only if `Instant::now()` equals the deadline exactly. The clock is read directly, so no test can arrange that, and the effect is one more 20 ms wait. |
 | `store.rs:1858:82`, `1954:38`, `1978:38` `<` to `<=` | The same, with one more 50 ms retry. |
 
+## Hidden console reader, at `9b86515`
+
+`read_hidden` is in `with_secret::hidden` and `tests/hidden_console.rs` runs it under a
+pseudo-terminal. This replaces the `read_hidden` rows of the third pass.
+
+| Run | Listed | Caught | Missed |
+|---|---|---|---|
+| Windows, `hidden.rs` and `vault_ops.rs` | 20 | 12 | 8: the Unix and other-system `read_hidden`, not compiled |
+| Linux (WSL), `hidden.rs` | 13 | 6 | 7: the Windows and other-system `read_hidden`, not compiled |
+
+Between the two runs all 5 Windows and all 6 Unix mutants of `read_hidden` are caught. The 2 for
+other systems are compiled on neither.
+
 ## Command
 
 ```sh
