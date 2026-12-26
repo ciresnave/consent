@@ -60,6 +60,31 @@ and two more:
   read after it. No test.
 - `store.rs:1715:7`: the test's log was too long to reach the condition. Fixed in `5b2769f`.
 
+## Third pass, at `29a3f10` plus the lock test (`3e44870`)
+
+`--iterate` again, with `vault_ops.rs` added to the files. Baseline green (37s build, 23s test).
+
+| Run | Caught | Missed | Unviable | Timeouts |
+|---|---|---|---|---|
+| 86 | 50 | 28 | 4 | 4 |
+
+50 + 28 + 4 + 4 = 86. The 4 timeouts are the same retry loops, detected by hang (23s of tests against
+a 300s limit). The 4 unviable do not compile. The test that caught each mutant is in the run's logs
+(`../consent-mutants/mutants.out/log/`, not committed).
+
+The 28 missed, each with its reason:
+
+| Mutants | Where | Why no test catches it |
+|---|---|---|
+| 10 | as listed above (`store.rs:1756` is now only the `<` to `<=` one) | looks equivalent |
+| 1 | `store.rs:461`, the audit-log read in `Store::load` | not equivalent: it needs a fault hook that lets `check_chain` read the log and fails the read after it |
+| 2 | `main.rs` `spawn_masked` to `Ok(0)`, `Ok(1)` | reached only after an approval |
+| 1 | `main.rs` `read_value_from_console`, comparing the two entries | needs a console |
+| 5 | `main.rs` `read_hidden`, Windows | needs a console |
+| 6 | `main.rs` `read_hidden`, Unix | not compiled in this Windows run; needs a terminal |
+| 2 | `main.rs` `read_hidden`, other systems | not compiled on Windows or Linux |
+| 1 | `main.rs`, the `vault remove` arm | caught by `vault_remove_without_a_name_says_so`, added after this pass |
+
 ## Command
 
 ```sh

@@ -531,3 +531,13 @@ fn vault_set_takes_its_value_from_a_console_only() {
         assert!(err.contains("by a person at a console"), "{access}: {err}");
     }
 }
+
+/// With no name it stops before any prompt, with its own usage line.
+#[cfg(debug_assertions)]
+#[test]
+fn vault_remove_without_a_name_says_so() {
+    let out = bin().args(["vault", "remove"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("vault remove NAME"), "{err}");
+}
