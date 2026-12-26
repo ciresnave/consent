@@ -7,6 +7,7 @@ pub mod consent;
 pub mod dpapi;
 pub mod dumpcheck;
 pub mod hello;
+pub mod hidden;
 pub mod identity;
 pub mod mask;
 pub mod platform;

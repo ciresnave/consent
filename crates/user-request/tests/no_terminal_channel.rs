@@ -16,11 +16,17 @@ use std::process::Command;
 
 /// The only files that touch stdin, each with its reason. A new reader fails
 /// the test until a reviewer adds it here.
-const STDIN_READERS: &[(&str, &str)] = &[(
-    "crates/with-secret/src/main.rs",
-    "`hook` reads the hook JSON; the child inherits stdin; `read_hidden` reads a \
-     secret VALUE the person types (not an approval)",
-)];
+const STDIN_READERS: &[(&str, &str)] = &[
+    (
+        "crates/with-secret/src/main.rs",
+        "`hook` reads the hook JSON; the child inherits stdin; `vault set` checks it \
+         is a console",
+    ),
+    (
+        "crates/with-secret/src/hidden.rs",
+        "`read_hidden` reads a secret VALUE the person types (not an approval)",
+    ),
+];
 
 /// Tokens that read a terminal or open one.
 const TERMINAL_TOKENS: &[&str] = &[
@@ -265,6 +271,19 @@ fn control_a_stdin_reader_outside_the_allowlist_is_flagged() {
         "fn f() { let _ = std::io::stdin(); }".to_string(),
     );
     assert!(!violations(&[planted]).is_empty());
+}
+
+/// Widening the list is a change to this test, not only to the list.
+#[test]
+fn the_allowlist_names_only_these_files() {
+    let listed: Vec<&str> = STDIN_READERS.iter().map(|(p, _)| *p).collect();
+    assert_eq!(
+        listed,
+        [
+            "crates/with-secret/src/main.rs",
+            "crates/with-secret/src/hidden.rs"
+        ]
+    );
 }
 
 /// Review of S2: literals that used to blind the stripper.
