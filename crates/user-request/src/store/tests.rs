@@ -2706,3 +2706,18 @@ fn a_zero_head_copy_matches_an_empty_log() {
     std::fs::write(&copy, format!("0 {GENESIS}\n")).unwrap();
     assert_eq!(s.verify_audit().unwrap().lines, 0);
 }
+
+/// The chain check reads the log and the read after it fails: the store must
+/// not open as if no save were recorded.
+#[test]
+fn a_log_that_turns_unreadable_during_load_fails_the_open() {
+    let dir = tempdir().unwrap();
+    drop(Store::open(dir.path(), &Xor(1), None).unwrap());
+    fault::FAIL_LOAD_READ.with(|f| f.set(true));
+    let got = Store::open(dir.path(), &Xor(1), None);
+    fault::FAIL_LOAD_READ.with(|f| f.set(false));
+    assert_eq!(
+        got.err().as_deref(),
+        Some("the audit log cannot be read right now (injected); try again")
+    );
+}

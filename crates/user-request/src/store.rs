@@ -456,7 +456,12 @@ impl Store {
         }
         // read once, so a log that turns unreadable between two reads cannot
         // look like "no save recorded" (review 4, M-g)
-        let log = match read_retry(&self.dir.join("audit.jsonl")) {
+        let read = if fault::fail_load_read() {
+            Err(std::io::Error::other("injected"))
+        } else {
+            read_retry(&self.dir.join("audit.jsonl"))
+        };
+        let log = match read {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
@@ -2000,13 +2005,22 @@ fn sha(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-/// A fault the tests inject where nothing outside can reach: the closing
-/// `saved` line failing after both files landed. Per thread, so tests
+/// Faults the tests inject where nothing outside can reach: the closing
+/// `saved` line failing after both files landed, and the audit log turning
+/// unreadable between the chain check and `load`'s read. Per thread, so tests
 /// running in parallel never see each other's.
 mod fault {
     #[cfg(test)]
     thread_local! {
         pub(super) static FAIL_SAVED_LINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static FAIL_LOAD_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn fail_load_read() -> bool {
+        #[cfg(test)]
+        return FAIL_LOAD_READ.with(|f| f.get());
+        #[cfg(not(test))]
+        false
     }
 
     pub(super) fn fail_saved_line() -> bool {
