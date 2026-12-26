@@ -450,3 +450,17 @@ fn vault_check_names_a_non_secret_value_and_never_prints_a_value() {
         "a value was printed"
     );
 }
+
+/// `main` hands the platform's own provider to the vault. Off Windows, with no
+/// security key, that provider cannot ask, so the real binary must refuse. An
+/// always-approving one in its place would report a missing secret instead.
+/// Not covered: Windows (the provider is Windows Hello, which shows a dialog
+/// to the person) and `vault set` (its value is typed at a console).
+#[cfg(all(not(windows), debug_assertions))]
+#[test]
+fn vault_remove_asks_the_platform_provider() {
+    let out = bin().args(["vault", "remove", "A_B"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("not removed: Unavailable"), "{err}");
+}
