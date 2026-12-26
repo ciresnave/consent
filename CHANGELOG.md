@@ -3,6 +3,11 @@
 Version numbers continue OverMind's. The entries below 0.12.0 are the part of OverMind's
 `CHANGELOG.md` that concerns these two crates, kept so the history travels with the code.
 
+## Unreleased (not breaking)
+
+- with-secret: `vault set` and `vault remove` moved to the library (`vault_ops`), with tests that a refused
+  approval changes nothing in the vault.
+
 ## 0.20.2 - 2026-12-26 (allocated by pm-assist; tests and docs, not breaking)
 
 - README: both crates are on crates.io (it said `with-secret` was not).
