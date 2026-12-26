@@ -6,7 +6,7 @@ Version numbers continue OverMind's. The entries below 0.12.0 are the part of Ov
 ## Unreleased (not breaking)
 
 - with-secret: `vault set` and `vault remove` moved to the library (`vault_ops`), with tests that a refused
-  approval changes nothing in the vault.
+  approval changes nothing in the vault. The comparison of the two typed entries is `vault_ops::read_twice`, tested without a console.
 
 ## 0.20.2 - 2026-12-26 (allocated by pm-assist; tests and docs, not breaking)
 

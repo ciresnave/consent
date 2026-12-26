@@ -408,12 +408,7 @@ fn read_value_from_console() -> Result<String, String> {
             "vault set must be run by a person at a console; the value is typed, not piped".into(),
         );
     }
-    let first = read_hidden("Value (not echoed): ")?;
-    let second = read_hidden("Again: ")?;
-    if first != second {
-        return Err("the two entries differ".into());
-    }
-    Ok(first)
+    vault_ops::read_twice(read_hidden)
 }
 
 #[cfg(windows)]

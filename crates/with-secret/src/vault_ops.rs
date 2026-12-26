@@ -66,6 +66,17 @@ pub fn remove<P: Protector>(
     store.save(&vault, masks_json(&vault)?)
 }
 
+/// The value `vault set` stores: typed twice through `read`, which shows the
+/// prompt it is given and returns one entry.
+pub fn read_twice(mut read: impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
+    let first = read("Value (not echoed): ")?;
+    let second = read("Again: ")?;
+    if first != second {
+        return Err("the two entries differ".into());
+    }
+    Ok(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +165,23 @@ mod tests {
         assert!(store.load().unwrap().secrets.contains_key("NEW"));
         remove(&store, &yes, "OLD").unwrap();
         assert!(!store.load().unwrap().secrets.contains_key("OLD"));
+    }
+
+    #[test]
+    fn two_different_entries_are_refused() {
+        let mut typed = ["one", "two"].into_iter();
+        let got = read_twice(|_| Ok(typed.next().unwrap().to_string()));
+        assert_eq!(got, Err("the two entries differ".into()));
+    }
+
+    #[test]
+    fn two_equal_entries_give_the_value() {
+        let mut prompts = Vec::new();
+        let got = read_twice(|p| {
+            prompts.push(p.to_string());
+            Ok("same".into())
+        });
+        assert_eq!(got, Ok("same".into()));
+        assert_eq!(prompts, ["Value (not echoed): ", "Again: "]);
     }
 }

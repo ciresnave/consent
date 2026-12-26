@@ -34,7 +34,8 @@ Looks equivalent:
 
 - `request.rs:211:20` `>` to `>=`: a bare `C:\` is refused either way.
 - `store.rs:80` `tier` to `None`: what the default returns.
-- `store.rs:1569` head-copy guard to `false`: the lag check below accepts a lag of 0.
+- `store.rs:1569` head-copy guard to `false`: **wrong, not equivalent**. The lag check refuses a
+  count of 0, so an empty log with a `0` head copy tells them apart.
 - `store.rs:1622` and `1665` `+` to `*`: the line that is no longer skipped matches nothing.
 - `store.rs:1748` `0x1 | 0x2` to `^`: the same value.
 - `store.rs:1756:42`, `1858:82`, `1954:38`, `1978:38` `<` to `<=` on a clock instant.
@@ -76,14 +77,27 @@ The 28 missed, each with its reason:
 
 | Mutants | Where | Why no test catches it |
 |---|---|---|
-| 10 | as listed above (`store.rs:1756` is now only the `<` to `<=` one) | looks equivalent |
+| 9 | see "Why no test can differ" below | equivalent: reasoned, not proven |
+| 1 | `store.rs:1569` head-copy guard to `false` | **not** equivalent, though listed above as such; `a_zero_head_copy_matches_an_empty_log`, added after this pass, is for it |
 | 1 | `store.rs:461`, the audit-log read in `Store::load` | not equivalent: it needs a fault hook that lets `check_chain` read the log and fails the read after it |
 | 2 | `main.rs` `spawn_masked` to `Ok(0)`, `Ok(1)` | reached only after an approval |
-| 1 | `main.rs` `read_value_from_console`, comparing the two entries | needs a console |
+| 1 | `main.rs` `read_value_from_console`, comparing the two entries | needed a console; the comparison is now `vault_ops::read_twice`, tested without one (added after this pass, not mutated since) |
 | 5 | `main.rs` `read_hidden`, Windows | needs a console |
 | 6 | `main.rs` `read_hidden`, Unix | not compiled in this Windows run; needs a terminal |
 | 2 | `main.rs` `read_hidden`, other systems | not compiled on Windows or Linux |
 | 1 | `main.rs`, the `vault remove` arm | caught by `vault_remove_without_a_name_says_so`, added after this pass |
+
+### Why no test can differ (reasoned, not proven)
+
+| Mutant | Reason |
+|---|---|
+| `request.rs:211:20` `>` to `>=` | The only new input let through is a 3-byte `X:\`. Its `rest` is empty, and `!rest.is_empty()` refuses it. |
+| `store.rs:80` `Protector::tier` to `None` | The default body already returns `None`. |
+| `store.rs:1622` `+` to `*` | `after_repair` is now the index of the `repaired` line, not the next one. The extra line it exposes is that `repaired` line, which the `chain-reset` filter skips. |
+| `store.rs:1665` `+` to `*` | The search now starts on the `repaired` line, which is neither `untrusted` nor `chain-reset`, so the first match is the same. |
+| `store.rs:1748` `0x1 \| 0x2` to `^` | The bits do not overlap: both give 3. |
+| `store.rs:1756:42` `<` to `<=` | Differs only if `Instant::now()` equals the deadline exactly. The clock is read directly, so no test can arrange that, and the effect is one more 20 ms wait. |
+| `store.rs:1858:82`, `1954:38`, `1978:38` `<` to `<=` | The same, with one more 50 ms retry. |
 
 ## Command
 

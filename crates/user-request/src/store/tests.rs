@@ -2694,3 +2694,15 @@ fn a_lock_that_can_never_open_gives_up() {
         .expect("acquire never gave up");
     assert!(got.is_err());
 }
+
+/// The store never writes a count of 0; the check accepts one that matches
+/// an empty log. `lags_by_a_few` refuses 0, so this is the exact-match arm.
+#[test]
+fn a_zero_head_copy_matches_an_empty_log() {
+    let dir = tempdir().unwrap();
+    let copy = dir.path().join("head.copy");
+    let s = Store::open(&dir.path().join("s"), &Xor(1), Some(copy.clone())).unwrap();
+    std::fs::write(dir.path().join("s").join("audit.jsonl"), "").unwrap();
+    std::fs::write(&copy, format!("0 {GENESIS}\n")).unwrap();
+    assert_eq!(s.verify_audit().unwrap().lines, 0);
+}
