@@ -2679,3 +2679,18 @@ fn an_append_that_can_never_open_gives_up() {
     let d = tempdir().unwrap();
     assert!(append(d.path(), "x").is_err());
 }
+
+/// A directory in the lock file's place can never be opened. The wait has an
+/// end: on a thread, so a wait without one fails here instead of hanging.
+#[test]
+fn a_lock_that_can_never_open_gives_up() {
+    let d = tempdir().unwrap();
+    let path = d.path().join("store.lock");
+    std::fs::create_dir(&path).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(StoreLock::acquire(&path).map(|_| ())));
+    let got = rx
+        .recv_timeout(LOCK_WAIT * 3)
+        .expect("acquire never gave up");
+    assert!(got.is_err());
+}
